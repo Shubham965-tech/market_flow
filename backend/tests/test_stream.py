@@ -1,0 +1,49 @@
+import unittest,time,struct
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+import app as server
+from dhan_live import Live,read_master,parse_quote,subscribe,safe_error,FeedDisconnect
+class StreamTest(unittest.TestCase):
+    def setUp(self):
+        self.live=Live();self.live.master=read_master('SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL,SEM_SERIES\nNSE,E,1333,EQUITY,HDFCBANK,EQ\nNSE,I,25,INDEX,BANKNIFTY,\nBSE,E,500001,EQUITY,TEST,\n')
+        self.patch=patch.object(server,'live',self.live);self.patch.start();self.addCleanup(self.patch.stop)
+        for target in ('app.session_open','dhan_live.session_open'):
+            p=patch(target,return_value=True);p.start();self.addCleanup(p.stop)
+    def seed(self):
+        now=int(time.time());self.live.expected_sockets=1;self.live.connections=1
+        for seg,sid,code,p,prev in [(1,1333,4,101,100),(0,25,2,50001,50000)]:
+            k=('NSE_EQ' if seg==1 else 'IDX_I',sid)
+            self.live.ingest(k,{'previousClose':prev})
+            raw=struct.pack('<BHBi',code,50 if code==4 else 16,seg,sid)+(struct.pack('<fHIfIIIffff',p,1,now,100,50000,5,6,100,0,102,99) if code==4 else struct.pack('<fI',p,now))
+            key,fields=parse_quote(raw);self.live.ingest(key,fields)
+        self.live.publish()
+    def test_no_fallback(self):
+        self.live.error='Dhan credentials missing'
+        with patch.object(self.live,'start'),TestClient(server.app) as c:
+            with c.websocket_connect('/ws/market') as w:
+                b=w.receive_json();self.assertEqual(b['source'],'DhanHQ');self.assertEqual(b['status'],'error');self.assertIsNone(b['data'])
+    def test_market_and_stock_websockets(self):
+        self.seed()
+        with patch.object(self.live,'start'),TestClient(server.app) as c:
+            with c.websocket_connect('/ws/market') as w:
+                b=w.receive_json();self.assertEqual(b['status'],'connected');self.assertEqual(b['data']['breadth']['Total'],1);self.assertEqual(b['data']['benchmarks'][1]['last'],50001)
+                self.live.ingest(('NSE_EQ',1333),dict(price=103,tradeTime=int(time.time()),volume=60000,atp=101));self.live.publish();w.send_text('refresh');self.assertEqual(w.receive_json()['data']['advances'][0]['price'],103)
+            with c.websocket_connect('/ws/stock?segment=NSE_EQ&id=1333') as w:
+                b=w.receive_json();self.assertEqual(b['row']['price'],103);self.assertEqual(b['book']['status'],'waiting');self.assertIn(('NSE_EQ',1333),self.live.wanted)
+                self.live.books[('NSE_EQ',1333)]={'bids':[{'price':102.95,'quantity':100,'orders':2}],'asks':[{'price':103.05,'quantity':50,'orders':1}],'bidTime':time.time(),'askTime':time.time()};w.send_text('refresh');b=w.receive_json();self.assertEqual(b['book']['status'],'updated');self.assertAlmostEqual(b['book']['imbalance'],1/3)
+            self.live.connections=0;self.assertEqual(c.get('/api/market').json()['status'],'stale')
+    def test_stream_survives_idle_receive_windows(self):
+        self.seed()
+        with patch.object(self.live,'start'),TestClient(server.app) as c:
+            with c.websocket_connect('/ws/market') as w:
+                self.assertEqual(w.receive_json()['data']['advances'][0]['price'],101)
+                time.sleep(.8)
+                self.live.ingest(('NSE_EQ',1333),dict(price=104,tradeTime=int(time.time()),volume=61000,atp=101));self.live.publish()
+                self.assertEqual(w.receive_json()['data']['advances'][0]['price'],104)
+                self.assertEqual(c.get('/api/dhan/status').json()['previousClosePackets'],2)
+    def test_subscription_and_errors(self):
+        class WS:
+            def __init__(self):self.messages=[]
+            def send(self,s):self.messages.append(s)
+        import json
+        w=WS();subscribe(w,[('NSE_EQ',i) for i in range(205)],17);self.assertEqual([json.loads(x)['InstrumentCount'] for x in w.messages],[100,100,5]);self.assertIn('805',safe_error('feed',FeedDisconnect(805)))

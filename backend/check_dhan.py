@@ -6,7 +6,7 @@ load_env();live=Live()
 if not live.client or not live.token:sys.exit('Set DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN in backend/.env')
 key=('NSE_EQ',1333)
 passed=[]
-for label,key,request_code,depth in [('NSE quote',('NSE_EQ',1333),17,False),('BSE full',('BSE_EQ',532540),21,False),('NSE 20-level depth',('NSE_EQ',1333),23,True)]:
+for label,key,request_code,depth in [('NSE quote',('NSE_EQ',1333),17,False),('NSE full',('NSE_EQ',1333),21,False),('NSE 20-level depth',('NSE_EQ',1333),23,True)]:
     ws=None;count=0;ages=[];sides=set();started=time.monotonic();first=None;codes=Counter();example=None;prev=None
     try:
         ws=live.connect(depth);print(f'{label}: connected in {(time.monotonic()-started)*1000:.0f} ms',flush=True);subscribe(ws,[key],request_code);deadline=time.monotonic()+12
@@ -26,7 +26,7 @@ for label,key,request_code,depth in [('NSE quote',('NSE_EQ',1333),17,False),('BS
                     if packet and 'previousClose' in packet[1]:prev=packet[1]['previousClose']
                     if packet and 'tradeTime' in packet[1]:
                         count+=1;ages.append((time.time()-packet[1]['tradeTime'])*1000);example=packet[1]
-                        if code==8 and 'depth5' in example:sides.update(example['depth5'])
+                        if code==8 and 'depth5' in example:sides.update(k for k in ('bids','asks') if k in example['depth5'])
             if count and first is None:first=(time.monotonic()-started)*1000
         print(f'{label}: {count} packets; first data {round(first) if first is not None else "none"} ms; sides {sorted(sides)}',flush=True)
         if not depth:

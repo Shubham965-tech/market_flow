@@ -1,10 +1,10 @@
-# ProfNITT Market Flow V22 — Dhan only
+# ProfNITT Market Flow V24 — Nifty 500, Dhan only
 
-Original dashboard design and typography, live Dhan quote feed, live NSE 20-level and BSE 5-level books, sector sorting, continuous IST clock, smooth area charts. No direct exchange API requests, sample prices, or automatic fallback. The terms NSE_EQ and BSE_EQ are **Dhan instrument segments**, not direct exchange API endpoints. Existing external quote links are navigation only.
+Nifty 500 dashboard with live rankings, market depth, analytics and one-minute order-block signals. Only official Nifty 500 NSE equity constituents are eligible for the bullish/bearish lists, breadth and stock scanners. Benchmarks and sector indices remain as context; their index returns are not calculated from the restricted stock universe.
 
-## Local setup (Mac/Linux)
+## Setup (Mac/Linux)
 
-Stop V11 and any other Dhan feed applications first. Run one backend process per account (no multi-worker/reload mode; it can consume extra Dhan connections). Use Python 3.11+ and Node 20+.
+Stop older frontend/backend processes and other Dhan probes before starting. Run one backend process per Dhan account. Python 3.11+ and Node 20+.
 
 ```sh
 cd backend
@@ -14,15 +14,32 @@ python -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edit `backend/.env` with your paid-plan client ID and fresh access token. Do not put credentials in frontend, Git, or chat. Existing process environment variables take precedence over `.env`. No credentials are bundled. Keep `backend/data_cache/` when moving between V16+ versions; it contains the Dhan instrument master and saved market snapshot. V15 did not save its equity rankings. If the compact Dhan CSV download fails, download https://images.dhan.co/api-data/api-scrip-master.csv in your browser and set `DHAN_MASTER_CSV` to the local absolute file path in `.env`. A cached instrument master is metadata only.
+Enter your fresh `DHAN_CLIENT_ID` and `DHAN_ACCESS_TOKEN` in `backend/.env`. If upgrading, copy your existing `.env` and set `NIFTY500_BROADCAST_SECONDS=0.05` to use the new default. You can copy the old `backend/data_cache/` to reuse the Dhan instrument master; The backend ignores the old all-market session snapshot. Do not commit credentials or caches. No credentials are bundled.
 
-Run `python check_dhan.py` during market hours, before starting the server. The three sequential probes check NSE quote (1333), BSE Full (532540), and NSE 20-level depth (1333), first-packet time, disconnect code if supplied, and trade timestamp age. It exits nonzero if any probe does not return the necessary data. Close the probe before starting the app.
+### Nifty 500 membership
+
+The backend loads the official index constituent CSV at startup and caches it for one day. It downloads **membership metadata only**, not market quotes, from the official NSE/Nifty Indices static CSV:
+
+- https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv
+- https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv
+
+It matches NSE symbols and series to Dhan security IDs, checks ISINs when supplied by Dhan, and selects one listing for each constituent. Temporary corporate-action membership counts can vary slightly from 500. The count is validated and partial/invalid files are rejected. Unmatched securities are omitted and reported in `/api/dhan/status`; they are never replaced with non-constituents. A previously validated local membership file can be reused if the download fails (diagnostics mark it stale). Restart the backend to refresh membership after index changes. If no valid list is available, startup retries and does not subscribe to the unrestricted market.
+
+If automatic download fails, download the official CSV from one of the above URLs in your browser, and add the following to `.env` with your actual path:
+
+```env
+NIFTY500_CSV=/Users/yourname/Downloads/ind_nifty500list.csv
+```
+
+A manual CSV is trusted as supplied and should be replaced when index membership changes. If Dhan's compact instrument master download fails, download https://images.dhan.co/api-data/api-scrip-master.csv and set `DHAN_MASTER_CSV` to its absolute path. No index list or market prices were fabricated or bundled.
+
+### Run
 
 ```sh
 python app.py
 ```
 
-In a separate terminal, from project root:
+In another terminal, from the project root:
 
 ```sh
 cd frontend
@@ -30,95 +47,42 @@ npm install
 npm run dev
 ```
 
-Visit http://127.0.0.1:5173. The backend listens at http://127.0.0.1:3000 by default. For deployment set VITE_API_URL to the HTTPS backend origin, configure CORS_ORIGINS to the exact frontend origin, and enable WebSocket upgrades on the reverse proxy. Keep the app private until market-data redistribution permissions and authentication are in place.
+Open http://127.0.0.1:5173. The backend listens on 127.0.0.1:3000. `python check_dhan.py` is an optional sequential NSE Quote, Full and depth probe; stop it before running the backend. It tests one representative instrument, not coverage of the full universe.
 
-## Data flow
+## Data and latency
 
-- `images.dhan.co` instrument master resolves equity identifiers and available index names. Missing indices are blank; no guessed prices.
-- `wss://api-feed.dhan.co` version 2: Full mode 21 for NSE and BSE equities (response code 8), ticker mode 15 for matched indices. Previous-close packet 6 enables daily percentage changes. Up to 4 shared quote connections with 5,000 instruments each, batches of at most 100. One connection reserved for depth. Default limit includes indices. Set `DHAN_MAX_INSTRUMENTS` lower if testing on a constrained machine.
-- `wss://depth-api-feed.dhan.co/twentydepth` keeps one persistent connection and subscribes code 23 for NSE movers and selected stocks; code 25 unsubscribes instruments no longer needed. Five-level quick depth comes from the same Full packets as equity quotes, with no additional connection. Bid and ask packets are separate; parser walks each length-prefixed packet. Up to 50 active NSE instruments: up to 18 NSE gainers and 18 NSE losers warmed every 5 seconds according to the dashboard sorting selection, with selected instruments prioritized and a 30-second idle lease. Cached books are returned immediately if present; missing data waits for Dhan. The largest visible bid/ask quantities are labeled order blocks, not verified institutional orders.
-- FastAPI `/ws/market` pushes shared ranked snapshots; `/ws/stock?segment=NSE_EQ&id=1333` streams the selected instrument independently of rankings, including depth. Browser uses native WebSocket and reconnects on loss. Upstream library responds to server pings; upstream connections reconnect with backoff. No HTTP market quote polling or SSE in the frontend. Dhan postback/webhooks are for account order events, not public quote ticks; they are not used here. This is a read-only dashboard.
-- Incoming ticks update the shared cache immediately; analytics snapshots target 250 ms and browser delivery checks every 250 ms. Selected stock/depth checks every 100 ms. This is a design target, not measured exchange-to-screen latency. The dashboard retains 10-second price samples in memory for scanners and mini charts, updates the latest sampled point with incoming ticks, and thins the transmitted mini charts. The popup backfills completed 1-minute intraday candles using `https://api.dhan.co/v2/charts/intraday`; historical backfill and a finite after-hours snapshot bootstrap use HTTP. It does not invent prices between observations. No historical chart endpoint is called for thousands of stocks at once.
-- Breadth counts Dhan listings with both price and prior close; rankings deduplicate when ISIN is available. Volume surge and momentum need a warm-up; turnover is estimated from ATP times cumulative volume. The quote packet has no market cap, so that field is omitted. All eligible equity rows use the same universe; no derivative subscription is added.
+- One shared Dhan market WebSocket, using Full mode 21 for eligible NSE equities and ticker mode 15 for the matched indices. Batches are limited to 100 instruments. Previous-close packets (code 6) are preferred; the existing intraday quote-close fallback and REST net-change recovery remain. Validate field semantics with your account.
+- One persistent NSE 20-level depth connection. Quick five-level books arrive in the equity Full packets by default. The depth worker warms up to 18 movers per side based on the selected ranking and prioritizes the currently opened stock. Cached books and rate-limited Dhan REST recovery remain. No BSE equity subscriptions in this version.
+- Changed quotes wake the ranking worker immediately. The worker coalesces bursts to one run every 50 ms by default and reuses analytics and mini-charts for unchanged symbols. Set `NIFTY500_BROADCAST_SECONDS=0.05` in an existing `.env` to adopt the new default.
+- Ranking publications wake market WebSockets directly. The dashboard requests `/ws/market?delta=1` for an initial snapshot followed by changed rows and fields. `/ws/market` still accepts clients that expect full snapshots. The selected-stock stream checks for updates every 50 ms. JSON encoding runs off the async event loop.
+- Concurrent requests for the same instrument and day share a Dhan candle fetch. The stock detail refreshes around minute boundaries so newly completed candles can be evaluated promptly. Broker publication and network timing still affect when the data arrives.
+- A single startup Dhan quote request seeds eligible equities during trading (after-hours bootstrap also includes the index IDs). It runs concurrently with streaming. The recovery worker retries missing prior closes/quotes and stale books within the existing shared REST rate limit; newer WebSocket data is protected.
+- Full-market scans and subscriptions are eliminated. Each equity is ranked in its positive/negative group using Change %, Traded value or Volume. Only leading rows needed by ranking modes/scanners are transmitted with mini-chart histories. Breadth counts only rankable constituents, not every member irrespective of quote availability.
+- Market status uses the regular IST session, configured 2026 closures and optional `MARKET_HOLIDAYS`/`MARKET_SPECIAL_SESSIONS` overrides. Session snapshots are saved to `data_cache/dhan_nifty500_last_session.json`; membership fingerprints prevent an old universe snapshot from appearing after reconstitution. The old unrestricted session snapshot is not used.
+- Dhan historical API supplies completed one-minute candles on demand. Live chart observations are sampled in 10-second buckets; price hover shows nearest actual stored observation, not fabricated ticks. Momentum and volume surge require history; no synthetic market data.
+- Actual price changes depend on trades and upstream publication. Depth can be unchanged even with a healthy socket. REST recovery confirms only the five levels returned by Dhan. Official stock links remain navigation only.
+
+## Order-block signals
+
+Open a stock from the movers grid or a scanner and look for **Order block** below the price chart. The panel shows **Buy**, **Sell**, or **Wait**, plus the zone and the closing price that invalidates it when a setup is available. The signal uses completed one-minute Dhan OHLC candles for that listing and IST trading date.
+
+- A bullish block uses the full range of the last down candle within the previous four minutes. It requires an up candle that closes above the prior five highs with a body at least 1.25 times the average candle range over the prior ten minutes. The bearish rule mirrors it.
+- A later completed candle must touch the zone and close back beyond the near edge in the breakout direction. The suggestion lasts up to three completed candles including the retest, provided a recent quote is on the breakout side and within one zone width of that edge.
+- A completed close through the opposite edge invalidates the block. Unconfirmed zones expire after 60 candles. Missing candles, stale quotes and closed sessions cause the panel to wait when the setup cannot be verified.
+
+These are rule-based suggestions. The app has no order execution, and the strategy has not been evaluated for profitability.
 
 ## Diagnostics
 
-Open http://127.0.0.1:3000/api/dhan/status and http://127.0.0.1:3000/api/market.
-
-`DHAN LIVE` requires rankable Dhan prices, recent stock packets and active connections. `DHAN PARTIAL` indicates a connection issue; `DHAN DELAYED` indicates stale quotes; `DHAN ERROR` shows the sanitized reason. A quiet/closed market may have no fresh data; the dashboard never substitutes exchange snapshots. If Dhan sends no current prices, no stock cards are filled. Last received Dhan data may remain visible with delayed status. `stockPackets`, `rankableStocks`, `expectedSockets`, `connectedSockets`, `socketErrors`, `matchedIndices`, `depthStatus`, `lastStockPacketAgeMs`, `lastRankingMs`, `medianTradeAgeMs` and `p95TradeAgeMs` assist troubleshooting. Trade age includes trading inactivity and timestamp resolution; not pure network latency. The order book omits level-count labels and the visible last-receipt timestamp; delayed or closed status remains visible. Delayed/disconnected books are labeled as such. Market closed status follows the regular IST cash-market schedule, weekends and published 2026 holidays; configure future holidays and special sessions.
-
-Common problems: check token expiry, active Data API entitlement, internet/DNS, correct .env location, other active Dhan sockets (disconnect code 805), and whether the market is open. Do not log the authenticated WebSocket URL. Share only sanitized diagnostic JSON, not credentials.
+http://127.0.0.1:3000/api/dhan/status exposes `constituentCount`, `matchedConstituents`, `unmatchedSymbols`, `membership`, `rankableStocks`, `subscribed` (includes indices), `connectedSockets`, `depthConnected`, `lastRankingMs`, `medianTradeAgeMs` (not pure network delay), recovery and packet counters. The membership CSV is independent of market-data credentials. No secrets are logged.
 
 ## Tests
 
 ```sh
 cd backend
-python -m pip install httpx
 python -m unittest discover -s tests -v
 cd ../frontend
 node --test tests/*.test.js
 ```
 
-Tests include binary packets, stacked depth, subscription batches, index exclusion from equity breadth, analytics, chart curves, simulated quote/stock WebSocket updates and missing-feed behavior. Synthetic tests are not live market tests. Authenticated connectivity, latency, index coverage against current master, and full browser build were not verified in the restricted execution environment.
-
-## Troubleshooting blank dashboard
-
-Stop any earlier Vite/backend instances and close old browser tabs. V17 uses `/ws/market`, not `/api/stream`. Run `curl http://127.0.0.1:3000/api/dhan/status` to see the instrument master stage, previous-close packet count, stock packet count, and rankable listings. A successful single-instrument probe does not prove that the instrument master or bulk subscriptions succeeded. If the Vite proxy is the problem, set `VITE_API_URL=http://127.0.0.1:3000` in frontend/.env.local and restart Vite. No external fallback quotes are used.
-
-## V14 — quote-close processing fix
-V13 ranked only stocks with standalone response code 6. V14 decodes all packets in a frame and retains the quote packet's close field. During the regular 09:15–15:30 IST session, for same-day ticks only, it can use a positive quote close as the prior close when code 6 is absent (reported behavior of Dhan equity feeds; validate with your account). Explicit code 6 overrides that value. After the session, the quote close can be today's close, so it is never used as a new prior-close baseline after 15:30. If started after market close, some stock rankings may therefore be unavailable until the next session. No other data provider is used. `/api/dhan/status` exposes packetCodes, quoteCloseCandidates, quoteCloseUsed, stockCloseSources, invalidFrames and exampleQuotes (no credentials). `check_dhan.py` now prints actual decoded quote close and LTP, in addition to the separate previous close. Index data is not discarded merely because there are no rankable stocks. Authenticated live validation is required locally; synthetic tests do not establish live field semantics.
-
-## V15 — persistent depth and regular-session status
-- BSE Full response code 8 decodes price, OHLC, volume and five bid/ask pairs. NSE quote code 17 and depth code 23 continue to operate. Both use the same book metrics, with missing/crossed books handled explicitly. The BSE feed is Full for all subscribed BSE stocks, so bandwidth is higher than V14.
-- The NSE cache is in memory and bounded to 50 subscribed and up to 150 inactive snapshots. BSE cache covers subscribed BSE instruments. V16 persists available complete non-empty books for displayed movers together with the ranked snapshot; other books remain in memory. No new book is fabricated before Dhan sends both sides. Cache entries are marked delayed on disconnect or after 10 seconds; after reconnect NSE waits for both fresh sides. Regular-session closure labels retained data as closed, not live.
-- `MARKET_HOLIDAYS` is a comma-separated set of additional ISO dates. `MARKET_SPECIAL_SESSIONS` is a semicolon-separated list of `YYYY-MM-DD,HH:MM,HH:MM` overrides in IST. The bundled 2026 holiday schedule uses NSE circular CMTR/71775 (https://nsearchives.nseindia.com/content/circulars/CMTR71775.pdf); future years and revised or special trading schedules need local updates. This is schedule-based, not detection of an unexpected exchange halt.
-- Diagnostics: `bseFullPackets`, `depthPackets`, `cachedBseBooks`, `cachedNseBooks`, `depthConnected`, `depthSubscriptions`, `depthPrewarmed`, `marketOpen`. For a direct book check use `/api/depth?segment=BSE_EQ&id=532540`.
-- No direct NSE/BSE market-data endpoints, no trading orders and no credentials bundled. Test authenticated market feed during regular trading hours.
-
-## V16 — last available session
-
-- Every 10 seconds, and on graceful shutdown, save the latest valid ranked Dhan dashboard to `backend/data_cache/dhan_last_session.json` using atomic replacement. The file contains quotes, mini-chart samples and available depth for displayed movers, not credentials. A later index-only or lower-coverage same-session update cannot erase the saved rankings.
-- Restore the snapshot at backend startup, even before instrument-master loading. The last quote date and time are visible. Closed or stale cached prices are never marked as live. Keep the cache directory when upgrading.
-- If launched outside the regular session, perform one finite Dhan `/v2/marketfeed/quote` sweep (up to 1,000 instruments per request, at least 1.05 seconds between requests). It uses the last traded timestamp and signed `net_change` to derive previous close. The after-hours OHLC close is not used as a prior-session baseline. Only quotes with valid prices, net changes and timestamps from the latest scheduled session are accepted. Existing WebSocket data takes priority when newer. No direct exchange endpoints or dummy data are used.
-- First-ever startup after close depends on Dhan returning valid snapshot fields; historical momentum/volume scanners cannot be reconstructed from one quote per instrument. If no saved history or valid Dhan response exists, unavailable panels remain blank. A pre-existing V15 session cannot be recovered from its memory after it stops.
-- `/api/dhan/status` includes `cacheTimestamp`, `cacheError`, `bootstrapStatus`, `bootstrapRows`; `/api/market` includes `cached` and `data.stockTimestamp`. Authenticated REST and WebSocket behavior must be verified locally.
-
-## V17 — faster depth and one stock per security
-- Both exchanges subscribe in Full mode (code 21), providing an immediate cached five-level book when available. NSE upgrades automatically to a fresh complete 20-level book. If deeper data becomes stale, it can use fresh five-level data; the API still exposes `levels` for diagnostics. No fabricated orders. Full mode increases bandwidth; set `DHAN_NSE_QUICK_BOOK=0` to revert NSE to Quote mode (slower uncached book). The separate persistent NSE depth connection uses 100 ms reads and subscription checks. The selected-stock WebSocket checks changes every 100 ms; this is a local scheduling target, not measured Dhan latency.
-- Dhan segment master metadata enriches the compact master with ISINs; exact normalized symbol matching is used if identity is missing. Deduplicate before breadth, rankings, and scanners. Prefer a rankable NSE quote over BSE regardless of relative timestamps; BSE-only securities remain. Different known ISINs are not merged.
-- A legacy V16 cache is deduplicated for visible rows on restore. Its aggregate historical listing counts cannot be reconstructed from the limited saved movers; they remain labelled LISTINGS until a fresh deduplicated snapshot replaces them. New snapshots count unique securities.
-- V20 sends a fixed percentage-change selection over the browser WebSocket to the shared depth manager; clicked instruments always receive priority. The main cards are always ranked by signed percentage change, independently of the other analytics panels.
-- Removed redundant card/status/technical labels and analytics footers. Essential unavailable, delayed, closed states and order-book timestamps remain. Largest bid/ask quantities are resting liquidity, not confirmed institutional orders (tooltip).
-- Added `masterWithISIN`, `nseFullPackets`, and `cachedQuickNseBooks` to `/api/dhan/status`. Live depth latency and network behavior require authenticated testing during trading.
-
-## V18 — Buy/sell quantity percentages
-
-The stock popup shows buy/sell percentages and bid/ask totals, using Dhan Full-packet total buy and sell quantities where valid. For NSE deep books, totals are paired with a recent Full snapshot of the same security. If totals are missing or inconsistent with visible levels, percentages use the visible depth and the totals are labelled Visible bid/ask total. Imbalance in the popup uses the same quantity basis. Zero combined quantity displays no percentage. Existing cached books are compatible; older caches without totals use visible depth.
-
-## V19–V20 — Streamlined UI and interactive price inspection
-
-- All available securities are shown by default; missing sector percentages are hidden. Both flow paths use mirrored geometry. The header has only a status dot and an independent IST date/time display.
-- V20 fixes the clock width and digit width and isolates the clock from market snapshot re-renders. Green indicates a connected live feed; red indicates another status (hover for details, including market closure).
-- The main bullish cards are ordered by highest positive session return first; bearish cards are ordered by lowest negative return first. Each shows up to 18 securities. Section headings and the competing rank selector are removed. Most-active, momentum and other analytics retain their own metrics.
-- Open any stock and hover or touch its price chart to inspect the nearest available historical observation. Focus the chart and use arrow keys, Home or End to navigate observations. The crosshair displays the actual observed price and IST timestamp. Dhan intraday candle closes and recorded live prices remain the inputs; a price at a time without data is not fabricated. The curve visually interpolates between observations.
-- Backend, Dhan-only data sources, order-book quantity percentages and disk-cache compatibility are retained. The project contains no credentials.
-
-Verification: `node --test frontend/tests/*.test.js` and `cd backend && python -m unittest discover -s tests` pass in the preparation environment. JSX syntax was checked with the TypeScript parser. A full Vite build and interactive browser/live Dhan verification require your local environment.
-
-## V21 — stale-quote recovery and history repair
-- The stock detail chart merges all available same-session completed one-minute Dhan candles and timestamped live observations; ticks win identical timestamps. No synthetic ticks are created. Failed or empty history responses are retried after 3 seconds with backoff; successful history refreshes every 30 seconds while the popup is open. Historical candle closes are identified in the crosshair.
-- While the regular market is open, a background worker checks stale displayed/selected instruments via Dhan's market quote endpoint. Instruments with last trades older than 15 seconds are eligible for a check at most once per 10 seconds per instrument, in batches of at most 1000; the shared REST quote budget is at most one request per 1.10 seconds, including last-session bootstrap. WebSockets remain the primary live source. No additional upstream sockets are opened. A snapshot with an older or equal trade timestamp cannot replace a newer or equal WebSocket price.
-- A quiet stock's actual last trade timestamp is retained, even after a fresh confirmation. The selected stock distinguishes recent contact, no recent trades, delayed quotes, and market closure. Dashboard layout and order books are unchanged.
-- Diagnostics `/api/dhan/status`: `recoveryStatus`, `recoveryChecks`, `recoveryUpdates`. `recoveryUpdates` counts newer trades recovered via REST, not simulated trades.
-- Stop previous backend/frontend instances before running. Copy your existing `backend/.env` and `backend/data_cache/` into the new folder. Never include credentials in Git.
-- Real provider response times, illiquidity, entitlement, and network limits still apply; zero latency cannot be guaranteed.
-
-
-## V22 — order-book recovery and ranking selector
-
-- Restores the three ranking options (Change %, Traded value, Volume); Change % is the default. Positive and negative stocks remain separated. Change % ranks by signed return (strongest first); the other modes rank each side by descending selected liquidity metric. Missing metrics are excluded. The selected ranking is also sent to the shared NSE depth pre-subscription manager. Section headings remain hidden.
-- Focused stock order books are checked independently of trade time. If no coherent recent book is available (8-second recovery threshold), the existing Dhan REST quote worker requests the five-level snapshot, within its shared 1.10-second request spacing and per-instrument cooldowns. A successful snapshot can show Unchanged when its visible levels match the previous book. Delayed remains visible if freshness cannot be confirmed. REST confirmation does not change the trade timestamp or manufacture new orders.
-- A fresh coherent NSE deep book is preferred; otherwise the freshest coherent available book is selected from Full packets, REST snapshots and the last-session cache. BSE uses five-level books. REST snapshots cannot overwrite a newer Full packet received during a request. Local book timestamps describe reception/confirmation, not exchange-side timestamps; a REST snapshot confirms only the visible levels it returns, not the whole deep book.
-- Focused stale or missing depth subscriptions can be renewed on the existing owner sockets, at most once per instrument per mode per minute, during the regular session. Confirmed unchanged shallow books do not trigger unnecessary retries. No extra Dhan connections. Recovery is targeted at opened stocks; the existing prewarming for ranked NSE movers remains.
-- `/api/dhan/status` adds `bookRecoveryChecks`, `cachedRestBooks` and `bookResubscriptions`. `/api/depth` reports the source, age, status and depth levels for troubleshooting without adding technical labels to the dashboard. Last-session cache compatibility and existing chart interactions are retained.
-- Verified with 50 backend tests, 13 frontend logic tests, and JSX parser checks. Authenticated Dhan REST/depth response behavior, actual latency, and full Vite/browser rendering need local verification. Dhan is event-driven; no new order events or guaranteed zero delay can be manufactured.
+Tests use synthetic fixtures only, not live prices. Live streaming and historical candles require an active Dhan market-data subscription and credentials. Keep the service private until data redistribution permissions and appropriate authentication are in place.

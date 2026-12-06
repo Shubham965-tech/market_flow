@@ -3,7 +3,11 @@ from history import epoch
 MIN_TURNOVER=1_000_000  # Rs 10 lakh; reduces one-trade noise in scanners.
 
 def before(points,target,tolerance):
-    return next((p for p in reversed(points) if 0<=target-epoch(p['t'])<=tolerance),None)
+    for p in reversed(points):
+        delta=target-epoch(p['t'])
+        if delta>tolerance:break
+        if delta>=0:return p
+    return None
 
 def calculate(row,points,latest):
     out=dict(momentum=None,momentumSeconds=None,surge=None,volumeRate=None,baselineRate=None,rangePosition=None)
@@ -21,7 +25,11 @@ def calculate(row,points,latest):
         rtime=(t-epoch(recent['t']))/60; btime=(epoch(recent['t'])-epoch(baseline['t']))/60
         v1=end['volume']-recent['volume']; v0=recent['volume']-baseline['volume']
         # Reject resets anywhere in the comparison window.
-        vs=[p['volume'] for p in points if epoch(p['t'])>=epoch(baseline['t']) and p.get('volume') is not None]
+        vs=[];cutoff=epoch(baseline['t'])
+        for point in reversed(points):
+            if epoch(point['t'])<cutoff:break
+            if point.get('volume') is not None:vs.append(point['volume'])
+        vs.reverse()
         if rtime>0 and btime>0 and v1>=0 and v0>0 and all(x<=y for x,y in zip(vs,vs[1:])):
             rate=v1/rtime; normal=v0/btime
             out.update(surge=rate/normal,volumeRate=rate,baselineRate=normal)

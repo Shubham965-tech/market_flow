@@ -2,10 +2,12 @@
 import sqlite3
 from collections import defaultdict, deque
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 IST=ZoneInfo('Asia/Kolkata')
 
+@lru_cache(maxsize=4096)
 def epoch(t): return datetime.fromisoformat(t).timestamp()
 
 def thin(points, limit=180):

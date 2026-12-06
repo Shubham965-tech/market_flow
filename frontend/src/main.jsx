@@ -1,9 +1,12 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { sortSectors, observedPoints, smoothPath, mergeSessionHistory, rankMovers, nearestPointIndex } from './chart-utils.js';
 import { OrderBook } from './OrderBook.jsx';
 import { connectStream } from './stream.js';
+import { applyMarketFrame } from './market-state.js';
+import { expectedCandleClose, findOrderBlocks, orderBlockSignal } from './order-blocks.js';
+import { OrderBlockSignal } from './OrderBlockSignal.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
 import logoUrl from './assets/profnitt-logo.webp';
 
@@ -44,7 +47,7 @@ function Logo() {
   return <div className="logo"><img src={logoUrl} alt="ProfNITT Tools" /></div>;
 }
 
-export function Chart({ row, big = false }) {
+export const Chart = React.memo(function Chart({ row, big = false }) {
   const fillId = `price-fill-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const points = useMemo(() => observedPoints(row?.history || []), [row?.history]);
   const [cursorTime, setCursorTime] = useState(null);
@@ -100,7 +103,7 @@ export function Chart({ row, big = false }) {
     </svg>
     {points.length===1&&<span className="chart-wait">1 price point</span>}
   </div>;
-}
+}, (prev, next) => prev.big === next.big && prev.row?.symbol === next.row?.symbol && prev.row?.history === next.row?.history);
 
 function Flow({ active, positive, negative, reduced }) {
   const topPaths = useMemo(() => Array.from({ length: 88 }, (_, j) => {
@@ -177,7 +180,7 @@ function StatusDot({ status }) {
   return <div className={`connection dot-only ${cls}`} title={status === 'connected' ? 'Live market data' : status === 'closed' ? 'Market closed' : status === 'sample' ? 'Preview data' : status === 'partial' ? 'Partial data' : 'Market data unavailable'} aria-label={status}><i /></div>;
 }
 
-function Card({ row, i, side, onClick }) {
+const Card = React.memo(function Card({ row, i, side, onClick }) {
   return (
     <div className="stock-wrap">
       <button
@@ -194,17 +197,17 @@ function Card({ row, i, side, onClick }) {
       {row?.url && <a className="stock-external" href={row.url} target="_blank" rel="noopener noreferrer" title="Open official stock page" aria-label={`Open ${row.symbol} official stock page (new tab)`}>↗</a>}
     </div>
   );
-}
+});
 
-function Group({ side, rows, onClick, sort }) {
+const Group = React.memo(function Group({ side, rows, onClick, sort }) {
   return (
     <section className={`group ${side}`} aria-label={`${side==='up'?'Bullish':'Bearish'} stocks ranked by ${{pct:'percentage change',value:'traded value',volume:'volume'}[sort]}`}>
       <div className="stock-grid">{Array.from({ length: 18 }, (_, i) => <Card key={rows[i]?.id || i} row={rows[i]} i={i} side={side} onClick={onClick} />)}</div>
     </section>
   );
-}
+});
 
-function Detail({ row: initialRow, onClose }) {
+const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
   const [detail,setDetail]=useState(null);
   const [detailConnection,setDetailConnection]=useState('connecting');
   useEffect(()=>{
@@ -213,27 +216,53 @@ function Detail({ row: initialRow, onClose }) {
     return ()=>stream.close();
   },[initialRow.exchangeSegment,initialRow.securityId]);
   const row=detail?.row||initialRow;
+  const feedStatus=detailConnection==='open' && detail?.row ? detail.status : 'stale';
+  const statusRef=useRef(feedStatus);
+  statusRef.current=feedStatus;
   const book=detailConnection==='open'?detail?.book:detail?.book?{...detail.book,status:'delayed'}:{status:'waiting',reason:'Connecting…'};
-  const [backfill,setBackfill]=useState([]);
-  const [historyStatus,setHistoryStatus]=useState(null);
+  const [history,setHistory]=useState(null);
   const day=row.timestamp?.slice(0,10);
+  const historyStatus=history?.day===day ? history.status : 'loading';
+  const backfill=history?.day===day ? history.points : undefined;
   useEffect(()=>{
-    setBackfill([]);setHistoryStatus('loading');if(!row.securityId||!day)return;
-    const controller=new AbortController();let timer;let failures=0;
+    if(!row.securityId||!day)return;
+    const controller=new AbortController();
+    let timer;
+    let failures=0;
     async function refresh(){
-      let delay=30000;
+      let delay=60000;
       try{
         const response=await fetch(`${API}/api/history?segment=${encodeURIComponent(row.exchangeSegment)}&id=${row.securityId}&day=${day}`,{signal:controller.signal});
         if(!response.ok)throw new Error('History request failed');
-        const result=await response.json();if(controller.signal.aborted)return;
-        if(result.status==='updated'&&result.history?.length){setBackfill(old=>mergeSessionHistory(old,result.history,day));setHistoryStatus('updated');failures=0;}
-        else {setHistoryStatus(result.reason||'History unavailable');delay=Math.min(30000,3000*2**Math.min(failures++,3));}
-      }catch(e){if(controller.signal.aborted)return;setHistoryStatus('Historical data unavailable');delay=Math.min(30000,3000*2**Math.min(failures++,3));}
+        const result=await response.json();
+        if(controller.signal.aborted)return;
+        if(result.status!=='updated'||!result.history?.length)throw new Error('History unavailable');
+        setHistory(old=>({day,status:'updated',
+          points:mergeSessionHistory(old?.day===day ? old.points : [],result.history,day)}));
+        failures=0;
+        if(statusRef.current!=='closed'){
+          // Check just after the next minute closes. Retry sooner if publication is late.
+          const now=Date.now();
+          const expected=expectedCandleClose(now);
+          const last=Date.parse(result.history.at(-1).t);
+          const nextMinute=expected+63000-now;
+          delay=last<expected ? Math.min(nextMinute,10000) : nextMinute;
+        }
+      }catch(e){
+        if(controller.signal.aborted)return;
+        setHistory(old=>({day,status:'unavailable',points:old?.day===day ? old.points : undefined}));
+        delay=Math.min(30000,3000*2**Math.min(failures++,4));
+      }
       if(!controller.signal.aborted)timer=setTimeout(refresh,delay);
     }
-    refresh();return()=>{controller.abort();clearTimeout(timer);};
+    refresh();
+    return ()=>{controller.abort();clearTimeout(timer);};
   },[row.securityId,row.exchangeSegment,day]);
   const combined=useMemo(()=>mergeSessionHistory(backfill,row.history,day),[row.history,backfill,day]);
+  const blockAnalysis=useMemo(()=>findOrderBlocks(backfill||[],day),[backfill,day]);
+  const signal=orderBlockSignal(blockAnalysis,{
+    price:row.price, tradeMs:Date.parse(row.timestamp), feedStatus:historyStatus==='unavailable' && feedStatus!=='closed' ? 'stale' : feedStatus,
+  });
   const chartRow={...row,history:combined};
   useEffect(() => {
     const key = e => { if (e.key === 'Escape') onClose(); };
@@ -251,6 +280,7 @@ function Detail({ row: initialRow, onClose }) {
         <div className="detail-chart"><Chart row={chartRow} big /></div>
         <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>
         {combined.length<=1&&historyStatus&&historyStatus!=='updated'&&<p className="muted">{historyStatus==='loading'?'Loading chart…':'History unavailable · retrying'}</p>}
+        <OrderBlockSignal signal={signal} historyStatus={historyStatus} formatPrice={money} formatTime={time} />
         <div className="detail-grid">
           {[
             ['Previous close', `₹${money(row.previousClose)}`],
@@ -268,7 +298,7 @@ function Detail({ row: initialRow, onClose }) {
       </section>
     </div>
   );
-}
+});
 
 const LiveClock = React.memo(function LiveClock() {
   const [now, setNow] = useState(() => new Date());
@@ -287,8 +317,18 @@ function App() {
   const [reduced, setReduced] = useState(false);
   const streamRef=useRef(null);
   const [transport,setTransport]=useState('connecting');
+  const closeDetail=useCallback(()=>setSelected(null),[]);
   useEffect(()=>{
-    const stream=connectStream(API,'/ws/market',body=>{setResponse(body);setErr('');},(state,detail)=>{setTransport(state);if(state==='disconnected')setErr(detail||'Browser WebSocket disconnected; reconnecting…');});
+    let previous=null;
+    const stream=connectStream(API,'/ws/market?delta=1',frame=>{
+      previous=applyMarketFrame(previous,frame);
+      setResponse(previous);
+      setErr('');
+    },(state,detail)=>{
+      setTransport(state);
+      if(state==='connecting')previous=null;
+      if(state==='disconnected')setErr(detail||'Browser WebSocket disconnected; reconnecting…');
+    });
     streamRef.current=stream;
     return ()=>{stream.close();streamRef.current=null;};
   },[]);
@@ -300,8 +340,8 @@ function App() {
   }, [data?.sectors]);
   const breadth = data?.breadth?.Total ? data.breadth : {};
   const status = err ? 'offline' : response?.status || 'waiting';
-  const advances = useMemo(() => data?.advances || [], [data]);
-  const declines = useMemo(() => data?.declines || [], [data]);
+  const advances = useMemo(() => data?.advances || [], [data?.advances]);
+  const declines = useMemo(() => data?.declines || [], [data?.declines]);
   const allRows = useMemo(() => [...advances, ...declines], [advances, declines]);
 
   const up = useMemo(() => rankMovers(advances,'up',18,sort), [advances,sort]);
@@ -333,13 +373,13 @@ function App() {
           <span className="down">▼ {count(breadth.Declines)} DEC</span>
           <span>{count(breadth.Unchange)} FLAT</span>
           <div className="breadth-bar"><i style={{ width: `${total ? breadth.Advances / total * 100 : 0}%` }} /><i style={{ width: `${total ? breadth.Unchange / total * 100 : 0}%` }} /><i style={{ width: `${total ? breadth.Declines / total * 100 : 0}%` }} /></div>
-          <span className="total">{count(breadth.Total)} {data?.legacyBreadth?'LISTINGS':'STOCKS'}</span>
+          <span className="total">{count(breadth.Total)} NIFTY 500 STOCKS</span>
         </div>
         <div className="controls"><label>RANK BY <select aria-label="Rank stocks by" value={sort} onChange={e=>setSort(e.target.value)}><option value="pct">Change %</option><option value="value">Traded value</option><option value="volume">Volume</option></select></label></div>
       </div>
 
       {(!data?.breadth?.Total && (err || response?.error || status==='waiting' || status==='closed')) && (
-        <div className="notice" title={response?.error || err || response?.stream?.stage}>{status==='closed'?'Market closed · waiting for last session':err||response?.error?'Market data unavailable':'Connecting to market data…'}</div>
+        <div className="notice" title={response?.error || err || response?.stream?.stage}>{status==='closed'?'Market closed · waiting for last session':err||response?.error?(response?.error?.startsWith('Nifty 500 setup failed')?'Nifty 500 setup unavailable · see backend status':'Market data unavailable'):'Connecting to market data…'}</div>
       )}
 
       <div className="workspace">
@@ -368,7 +408,7 @@ function App() {
         <AnalyticsSidebar rows={allRows} breadth={breadth} sectors={data?.sectors} benchmarks={data?.benchmarks} timestamp={data?.stockTimestamp || data?.timestamp} onSelect={setSelected} Chart={Chart} />
       </div>
 
-      {current && <Detail key={current.id} row={current} onClose={() => setSelected(null)} />}
+      {current && <Detail key={current.id} row={current} onClose={closeDetail} />}
     </main>
   );
 }

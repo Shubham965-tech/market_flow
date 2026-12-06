@@ -41,6 +41,23 @@ class StreamTest(unittest.TestCase):
                 self.live.ingest(('NSE_EQ',1333),dict(price=104,tradeTime=int(time.time()),volume=61000,atp=101));self.live.publish()
                 self.assertEqual(w.receive_json()['data']['advances'][0]['price'],104)
                 self.assertEqual(c.get('/api/dhan/status').json()['previousClosePackets'],2)
+    def test_compact_stream_push_and_refresh(self):
+        self.seed()
+        with patch.object(self.live,'start'),TestClient(server.app) as c:
+            with c.websocket_connect('/ws/market?delta=1') as w:
+                first = w.receive_json()
+                self.assertEqual(first['type'], 'snapshot')
+                self.assertEqual(first['data']['advances'][0]['price'], 101)
+                self.live.ingest(('NSE_EQ',1333),dict(price=99,tradeTime=int(time.time()),volume=61000,atp=101))
+                self.live.publish()
+                change = w.receive_json()
+                self.assertEqual(change['type'], 'delta')
+                self.assertEqual(change['data']['advances'], [])
+                self.assertEqual(change['data']['declines'], [first['data']['advances'][0]['id']])
+                self.assertEqual(change['data']['rows'][0]['price'], 99)
+                w.send_text('refresh')
+                self.assertEqual(w.receive_json()['type'], 'snapshot')
+
     def test_subscription_and_errors(self):
         class WS:
             def __init__(self):self.messages=[]

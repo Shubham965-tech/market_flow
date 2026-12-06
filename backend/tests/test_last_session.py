@@ -44,6 +44,34 @@ class LastSessionTests(unittest.TestCase):
         self.seed();self.live.books[self.key]={'bids':[dict(price=104,quantity=20,orders=1)],'asks':[dict(price=106,quantity=10,orders=1)],'bidTime':self.now.timestamp(),'askTime':self.now.timestamp()};self.live.persist()
         l=self.new();l.restore_cache()
         with patch('dhan_live.session_open',return_value=False):self.assertEqual(l.request_depth(1333)['bidBlock']['price'],104)
+
+    def test_after_hours_daily_close_fills_missing_quote_until_trade_arrives(self):
+        missing = ('NSE_EQ', 21951)
+        self.live.master[missing] = dict(id='D:NSE_EQ:21951', symbol='HFCL', exchangeSegment='NSE_EQ',
+                                         securityId=21951, equity=True)
+        raw = {'last_price': 105, 'net_change': 5, 'last_trade_time': '03/12/2026 15:29:58'}
+        bars = {'timestamp': [datetime(2026, 12, day, tzinfo=IST).timestamp() for day in (2, 3)],
+                'close': [178.67, 178.45]}
+        with patch('dhan_live.session_open', return_value=False), \
+             patch('dhan_live.last_session_day', side_effect=lambda now=None: self.now.date() if now is None else last_session_day(now)), \
+             patch('dhan_live.time.time', return_value=self.now.timestamp()), \
+             patch.object(self.live, 'rest_quotes', return_value={'NSE_EQ': {'1333': raw}}), \
+             patch.object(self.live, 'history_request', return_value=bars):
+            self.live.bootstrap([self.key, missing])
+            self.live.publish()
+            row = self.live.stock(*missing)
+            self.assertEqual(row['priceSource'], 'dailyClose')
+            self.assertEqual(row['price'], 178.45)
+            self.assertAlmostEqual(row['previousClose'], 178.67)
+            self.assertEqual(row['history'], [])
+            self.assertEqual(self.live.data['breadth']['Total'], 2)
+            self.assertEqual(self.live.data['dailyCloseCount'], 1)
+
+            self.live.ingest(missing, dict(price=179.0, tradeTime=self.trade))
+            self.live.publish()
+            self.assertNotIn('priceSource', self.live.stock(*missing))
+            self.assertEqual(self.live.data['dailyCloseCount'], 0)
+
     def test_calendar(self):
         self.assertEqual(str(last_session_day(datetime(2026,12,5,11,tzinfo=IST))),'2026-12-04')
         self.assertEqual(str(last_session_day(datetime(2026,12,4,8,tzinfo=IST))),'2026-12-03')

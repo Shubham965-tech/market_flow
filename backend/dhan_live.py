@@ -311,6 +311,16 @@ class Live:
             except Exception as e:
                 errors+=1;self.bootstrap_status=safe_error('Dhan quote snapshot',e)
         if self.stop.is_set():return
+        # Fill small gaps in an otherwise usable after-hours snapshot from Dhan daily bars.
+        missing = [key for key in keys if key[0] == 'NSE_EQ' and key not in staged]
+        if day and staged and 0 < len(missing) <= 5 and not session_open():
+            for segment, sid in missing:
+                if self.stop.is_set() or session_open():
+                    break
+                bar = self.completed_daily_close(segment, sid, day)
+                if bar is not None and not session_open():
+                    staged[(segment, sid)] = bar
+        if self.stop.is_set():return
         with self.lock:
             if staged and (self.day is None or self.day<=day):
                 if self.day!=day:
@@ -318,15 +328,39 @@ class Live:
                 for key,q in staged.items():
                     old=self.quotes.get(key,{})
                     if old.get('tradeTime',0)>=q['tradeTime']:
-                        if not old.get('previousClose'):old.update(previousClose=q['previousClose'],previousCloseSource='restNetChange')
+                        if not old.get('previousClose'):old.update(previousClose=q['previousClose'],previousCloseSource=q['previousCloseSource'])
                         self.quotes[key]=old
                     else:
                         self.quotes[key]={**q,**({k:old[k] for k in ('previousClose','previousCloseSource') if k in old} if old.get('previousClose') else {})}
                     self.prev_close_days[key]=day
                     h=self.hist[key];actual=self.quotes[key]
-                    if not h:h.append(dict(t=datetime.fromtimestamp(actual['tradeTime'],IST).isoformat(),price=actual['price'],volume=actual.get('volume')))
+                    if not h and actual.get('priceSource') != 'dailyClose':h.append(dict(t=datetime.fromtimestamp(actual['tradeTime'],IST).isoformat(),price=actual['price'],volume=actual.get('volume')))
                 self.mark_quote_changed()
             self.bootstrap_rows=len(staged);self.bootstrap_status=f'Dhan snapshot: {len(staged)} instruments; {errors} failed batches'
+
+    def completed_daily_close(self, segment, sid, day):
+        prior_day = last_session_day(datetime.combine(day, clock_time.min, IST) - timedelta(seconds=1))
+        if prior_day is None:
+            return None
+        try:
+            bars = self.history_request('historical', dict(
+                securityId=str(sid), exchangeSegment=segment, instrument='EQUITY', expiryCode=0, oi=False,
+                fromDate=str(prior_day), toDate=str(day + timedelta(days=1)),
+            ))
+            closes = {}
+            for timestamp, price in zip(bars['timestamp'], bars['close']):
+                if not isinstance(price, (float, int)) or not math.isfinite(price) or price <= 0:
+                    continue
+                session_date = datetime.fromtimestamp(timestamp, IST).date()
+                closes[session_date] = (int(timestamp), price)
+            if day not in closes or prior_day not in closes:
+                return None
+            # Dhan timestamps daily bars at the start of the date, not at the last trade.
+            timestamp, price = closes[day]
+            return dict(price=price, tradeTime=timestamp, priceSource='dailyClose',
+                        previousClose=closes[prior_day][1], previousCloseSource='dailyClose')
+        except (KeyError, TypeError, ValueError, OSError, HTTPReadError, OverflowError):
+            return None
     def rest_quotes(self,keys):
         """Shared one-request/sec budget for all Dhan quote snapshots."""
         groups=defaultdict(list)
@@ -417,13 +451,14 @@ class Live:
                     self.quote_checks[key]=now;self.recovery_checks+=1
                     # Do not let a REST snapshot overwrite a newer/equal live trade.
                     if q['tradeTime']==old.get('tradeTime',0):
-                        if not old.get('previousClose'):
+                        if not old.get('previousClose') or old.get('previousCloseSource') == 'dailyClose':
                             old.update(previousClose=q['previousClose'],previousCloseSource='restNetChange');self.prev_close_days[key]=day;self.mark_quote_changed()
                         continue
                     if self.day!=day:
                         self.day=day;self.hist.clear();self.quotes={k:{'previousClose':v['previousClose'],'previousCloseSource':v.get('previousCloseSource','code6')} for k,v in self.quotes.items() if 'previousClose' in v and self.prev_close_days.get(k)==day};old=self.quotes.get(key,{})
-                    if old.get('previousClose') and self.prev_close_days.get(key)==day:
+                    if old.get('previousClose') and old.get('previousCloseSource') != 'dailyClose' and self.prev_close_days.get(key)==day:
                         q.update(previousClose=old['previousClose'],previousCloseSource=old.get('previousCloseSource','code6'))
+                    old.pop('priceSource', None)
                     self.quotes[key]={**old,**q};self.prev_close_days[key]=day
                     h=self.hist[key];point=dict(t=datetime.fromtimestamp(q['tradeTime'],IST).isoformat(),price=q['price'],volume=q.get('volume'))
                     if not h or h[-1]['t']<point['t']:h.append(point)
@@ -439,6 +474,7 @@ class Live:
     def stock_status(self,key,row):
         if not session_open():return 'closed'
         if not row or not row.get('tradeTime'):return 'stale'
+        if row.get('priceSource') == 'dailyClose':return 'stale'
         now=time.time()
         with self.lock:
             # A recent verified snapshot is not a recent trade. Keep both facts separate.
@@ -583,6 +619,7 @@ class Live:
                 elif day>self.day:
                     self.day=day;self.hist.clear();self.quotes={k:{'previousClose':v['previousClose'],'previousCloseSource':v.get('previousCloseSource','code6')} for k,v in self.quotes.items() if 'previousClose' in v and self.prev_close_days.get(k)==day};q=self.quotes.setdefault(key,{})
                 if day!=self.day:return
+                q.pop('priceSource', None)
                 if not q.get('previousClose') and self.cached:
                     cached_data=self.cached['data']
                     if cached_data['stockTimestamp'][:10]==str(day):
@@ -638,6 +675,8 @@ class Live:
             quotes={k:v.copy() for k,v in self.quotes.items()}
             histories={k:list(v) for k,v in self.hist.items()}
             master=self.master;day=self.day
+        if session_open():
+            quotes = {key: q for key, q in quotes.items() if q.get('priceSource') != 'dailyClose'}
         if not quotes:return
         rows=[];latest=max((q.get('tradeTime',0) for q in quotes.values()),default=0)
         if not latest:return
@@ -690,7 +729,8 @@ class Live:
         sectors=[dict(name=name,icon=icon,**index_rows.get(index,dict(index=index,last=None,pct=None))) for name,index,icon in SECTORS]
         benchmarks=[index_rows.get(n,dict(index=n,last=None,pct=None)) for n in BENCHMARKS]
         stock_latest=max((r['tradeTime'] for r in rows),default=0)
-        new_data=dict(universe='NIFTY 500' if self.universe_id is not None else None,constituentCount=self.member_count or None,timestamp=timestamp,stockTimestamp=datetime.fromtimestamp(stock_latest,IST).isoformat() if stock_latest else None,breadth=counts,uniqueBreadth=True,breadthCoverage=1,advances=[r for r in a if r['id'] in keep],declines=[r for r in d if r['id'] in keep],sectors=sectors,benchmarks=benchmarks)
+        daily_close_count = sum(row.get('priceSource') == 'dailyClose' for row in rows)
+        new_data=dict(universe='NIFTY 500' if self.universe_id is not None else None,constituentCount=self.member_count or None,timestamp=timestamp,stockTimestamp=datetime.fromtimestamp(stock_latest,IST).isoformat() if stock_latest else None,breadth=counts,dailyCloseCount=daily_close_count,uniqueBreadth=True,breadthCoverage=1,advances=[r for r in a if r['id'] in keep],declines=[r for r in d if r['id'] in keep],sectors=sectors,benchmarks=benchmarks)
         with self.lock:
             if self.day != day:
                 return
@@ -943,21 +983,24 @@ class Live:
             pending.set_result(result)
         return result
 
+    def history_request(self, endpoint, payload):
+        req = Request('https://api.dhan.co/v2/charts/' + endpoint, data=json.dumps(payload).encode(),
+                      headers={'Content-Type': 'application/json', 'access-token': self.token,
+                               'client-id': self.client}, method='POST')
+        with self.history_slots:
+            with self.history_rate_lock:
+                if self.stop.wait(max(0, self.history_next-time.monotonic())):
+                    return {}
+                self.history_next = time.monotonic()+.25
+            with urlopen(req, timeout=6, context=tls()) as response:
+                return json.load(response)
+
     def fetch_candles(self, segment, sid, day):
         try:
-            req = Request('https://api.dhan.co/v2/charts/intraday',
-                          data=json.dumps(dict(securityId=str(sid), exchangeSegment=segment,
-                                               instrument='EQUITY', interval='1', oi=False,
-                                               fromDate=f'{day} 09:15:00', toDate=f'{day} 15:30:00')).encode(),
-                          headers={'Content-Type':'application/json', 'access-token':self.token,
-                                   'client-id':self.client}, method='POST')
-            with self.history_slots:
-                with self.history_rate_lock:
-                    if self.stop.wait(max(0, self.history_next-time.monotonic())):
-                        return {'status':'unavailable', 'history':[]}
-                    self.history_next = time.monotonic()+.25
-                with urlopen(req, timeout=6, context=tls()) as f:
-                    body = json.load(f)
+            body = self.history_request('intraday', dict(
+                securityId=str(sid), exchangeSegment=segment, instrument='EQUITY', interval='1', oi=False,
+                fromDate=f'{day} 09:15:00', toDate=f'{day} 15:30:00',
+            ))
             now = time.time()
             points = {}
             for t, o, h, l, c in zip(*(body[k] for k in ('timestamp', 'open', 'high', 'low', 'close'))):

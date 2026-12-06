@@ -285,7 +285,9 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
           ? <p className="muted">NSE quote unavailable</p>
           : <div className="detail-price">₹{money(row.price)} <span>{percent(row.pct)}</span></div>}
         <div className="detail-chart"><Chart row={chartRow} big /></div>
-        {row.timestamp && <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>}
+        {row.priceSource === 'dailyClose'
+          ? <p className="muted">Dhan daily close · {date(row.timestamp)}</p>
+          : row.timestamp && <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>}
         {day&&combined.length<=1&&historyStatus&&historyStatus!=='updated'&&<p className="muted">{historyStatus==='loading'?'Loading chart…':'History unavailable · retrying'}</p>}
         <OrderBlockSignal signal={signal} historyStatus={historyStatus} formatPrice={money} formatTime={time} />
         <div className="detail-grid">
@@ -360,6 +362,7 @@ function App() {
   const current = selected ? allRows.find(r => r.id === selected.id) || selected : null;
 
   const total = breadth.Total || 0;
+  const dailyCloses = data?.dailyCloseCount || 0;
 
   return (
     <main className={reduced ? 'dashboard reduce' : 'dashboard'}>
@@ -384,7 +387,8 @@ function App() {
           <span className="down">▼ {count(breadth.Declines)} DEC</span>
           <span>{count(breadth.Unchange)} FLAT</span>
           <div className="breadth-bar"><i style={{ width: `${total ? breadth.Advances / total * 100 : 0}%` }} /><i style={{ width: `${total ? breadth.Unchange / total * 100 : 0}%` }} /><i style={{ width: `${total ? breadth.Declines / total * 100 : 0}%` }} /></div>
-          <span className="total">{count(breadth.Total)} WITH QUOTES</span>
+          <span className="total">{data?.constituentCount ? `${count(data.constituentCount)} CONSTITUENTS` : 'NIFTY 500'}</span>
+          {total > 0 && <span className="quote-coverage">{count(total - dailyCloses)} WITH QUOTES{dailyCloses > 0 && ` · ${count(dailyCloses)} DAILY CLOSE${dailyCloses === 1 ? '' : 'S'}`}</span>}
         </div>
         <div className="controls"><label>RANK BY <select aria-label="Rank stocks by" value={sort} onChange={e=>setSort(e.target.value)}><option value="pct">Change %</option><option value="value">Traded value</option><option value="volume">Volume</option></select></label></div>
       </div>

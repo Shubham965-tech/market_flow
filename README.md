@@ -27,6 +27,8 @@ It matches NSE symbols and series to Dhan security IDs and selects one listing p
 
 Open **Browse Nifty 500 stocks** to search the full official list by symbol, company name, or ISIN. Every constituent can be opened, including listings whose NSE quote is unavailable. Movers and breadth use listings with rankable quotes. HFCL's detail view includes its company profile and NSE and BSE listing links. Quotes for the dashboard use the NSE listing.
 
+After hours, if a few NSE constituents are missing from an otherwise usable Dhan quote snapshot, the app can use Dhan's completed daily close and prior daily close for those constituents. The dashboard counts daily closes separately, and stock details label their source and session date.
+
 If automatic download fails, download the official CSV from one of the above URLs in your browser, and add the following to `.env` with your actual path:
 
 ```env

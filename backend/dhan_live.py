@@ -4,6 +4,7 @@ from collections import defaultdict, deque
 from concurrent.futures import Future
 from itertools import islice
 from datetime import datetime, timedelta, time as clock_time
+from http.client import HTTPException as HTTPReadError
 from pathlib import Path
 from urllib.parse import urlencode, quote
 from urllib.request import Request, urlopen
@@ -18,6 +19,13 @@ from universe import load_constituents, restrict_master, fingerprint
 ROOT=Path(__file__).resolve().parent
 MASTER='https://images.dhan.co/api-data/api-scrip-master.csv'
 SEG={1:'NSE_EQ',4:'BSE_EQ',0:'IDX_I'}
+COMPANY_INFO_SECTIONS = ('CO', 'RATIOS', 'SHP')
+COMPANY_INFO_KEYS = {
+    'co': 'CO', 'companyoverview': 'CO',
+    'ratios': 'RATIOS', 'returnratios': 'RATIOS',
+    'shp': 'SHP', 'shareholdingpattern': 'SHP',
+}
+COMPANY_INFO_TTL = 900
 
 def load_env():
     p=ROOT/'.env'
@@ -227,6 +235,9 @@ class Live:
         self.rest_books={};self.book_attempts={};self.book_resub_attempts={};self.book_recovery_checks=0;self.book_resubscriptions=0
         self.history_slots=threading.BoundedSemaphore(3);self.history_rate_lock=threading.Lock();self.history_next=0
         self.history_pending = {}
+        self.company_info_lock = threading.Lock()
+        self.company_info_cache = {}
+        self.company_info_pending = {}
         self.publish_wake = threading.Event()
         self.publish_interval = broadcast_interval()
         self.on_publish = None
@@ -810,6 +821,58 @@ class Live:
                     try:ws.close()
                     except Exception:pass
             self.stop.wait(backoff);backoff=min(30,backoff*2)
+    def company_info(self, segment, sid):
+        key = (segment, sid)
+        with self.company_info_lock:
+            cached = self.company_info_cache.get(key)
+            if cached and cached[0] > time.monotonic():
+                return cached[1]
+            pending = self.company_info_pending.get(key)
+            if pending is None:
+                pending = Future()
+                self.company_info_pending[key] = pending
+                fetch = True
+            else:
+                fetch = False
+        if not fetch:
+            return pending.result()
+
+        data = None
+        try:
+            data = self.fetch_company_info(segment, sid)
+        finally:
+            with self.company_info_lock:
+                if data is not None:
+                    self.company_info_cache[key] = (time.monotonic() + COMPANY_INFO_TTL, data)
+                self.company_info_pending.pop(key)
+                pending.set_result(data)
+        return data
+
+    def fetch_company_info(self, segment, sid):
+        payload = dict(securityId=str(sid), exchangeSegment=segment, instrument='EQUITY',
+                       metrics=COMPANY_INFO_SECTIONS, dhanClientId=self.client)
+        req = Request('https://api.dhan.co/v2/data/companyinfo',
+                      data=json.dumps(payload).encode(),
+                      headers={'Content-Type': 'application/json', 'Accept': 'application/json',
+                               'access-token': self.token, 'client-id': self.client},
+                      method='POST')
+        try:
+            with urlopen(req, timeout=6, context=tls()) as response:
+                data = json.load(response, parse_constant=lambda _: None)
+            if not isinstance(data, dict):
+                return None
+            data = data.get('data', data)
+            if not isinstance(data, dict):
+                return None
+            sections = {}
+            for name, content in data.items():
+                section = COMPANY_INFO_KEYS.get(re.sub(r'[^a-z]', '', name.lower()))
+                if section and content is not None:
+                    sections[section] = content
+            return sections or None
+        except (OSError, HTTPReadError, ValueError):
+            return None
+
     def candles(self, segment, sid, day):
         with self.lock:
             eligible = ((segment, sid) in self.master or (segment, sid) in self.cached_rows)

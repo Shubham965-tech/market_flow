@@ -7,7 +7,7 @@ import time
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from dhan_live import Live, load_env
@@ -110,6 +110,21 @@ def status():
 @app.get('/api/history')
 def history(segment: str, id: int, day: str):
     return live.candles(segment, id, day)
+
+
+@app.get('/api/company-info')
+def company_info(segment: str, id: int):
+    feed = live
+    with feed.lock:
+        eligible = segment == 'NSE_EQ' and (segment, id) in feed.master
+    if not eligible:
+        raise HTTPException(404, 'Stock is outside the Nifty 500 universe')
+    if not feed.token or not feed.client:
+        raise HTTPException(503, 'Dhan credentials are missing')
+    data = feed.company_info(segment, id)
+    if data is None:
+        raise HTTPException(502, 'Company information is unavailable from Dhan')
+    return data
 
 
 @app.get('/api/depth')

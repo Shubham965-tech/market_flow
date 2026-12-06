@@ -72,6 +72,10 @@ Open a stock from the movers grid or a scanner and look for **Order block** belo
 
 These are rule-based suggestions. The app has no order execution, and the strategy has not been evaluated for profitability.
 
+## Company info
+
+Expand **Company info** in an eligible stock's detail view to see the company overview, return ratios and shareholding pattern that Dhan provides. The backend requests these sections on demand with the existing Dhan credentials and caches successful results for 15 minutes. Access depends on your account's Dhan API entitlement. See the [DhanHQ Company Info API](https://docs.dhanhq.co/markdown/api/v2/market-analytics/company-info.md).
+
 ## Diagnostics
 
 http://127.0.0.1:3000/api/dhan/status exposes `constituentCount`, `matchedConstituents`, `unmatchedSymbols`, `membership`, `rankableStocks`, `subscribed` (includes indices), `connectedSockets`, `depthConnected`, `lastRankingMs`, `medianTradeAgeMs` (not pure network delay), recovery and packet counters. The membership CSV is independent of market-data credentials. No secrets are logged.

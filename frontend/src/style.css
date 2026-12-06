@@ -111,3 +111,29 @@
 .order-block dl{display:flex;flex-wrap:wrap;gap:8px 22px;margin:8px 0 0}
 .order-block dt{font-size:11px;color:#a3adbc}
 .order-block dd{margin:2px 0 0;color:#f3eff5;font-size:12px;font-variant-numeric:tabular-nums}
+
+.company-info {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid #36353c;
+  border-radius: 9px;
+  background: #151517;
+  color: #f3eff5;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.company-info summary { cursor: pointer; font-size: 15px; font-weight: 700; }
+.company-info summary:focus-visible { outline: 2px solid #f3a1db; outline-offset: 3px; }
+.company-info section { border-top: 1px solid #303033; margin-top: 10px; padding-top: 10px; }
+.company-info h2 { margin: 0 0 6px; font-size: 13px; }
+.company-info dl, .company-info dd, .company-info ul { margin: 0; }
+.company-info dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 8px;
+  padding: 3px 0;
+}
+.company-info dt, .company-info p { color: #b8b3bf; }
+.company-info ul { padding-left: 18px; }
+.company-info li + li { margin-top: 6px; }
+.company-info-error button { background: #25222a; border: 1px solid #57505e; border-radius: 5px; padding: 4px 9px; }

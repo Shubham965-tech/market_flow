@@ -7,6 +7,7 @@ import { connectStream } from './stream.js';
 import { applyMarketFrame } from './market-state.js';
 import { expectedCandleClose, findOrderBlocks, orderBlockSignal } from './order-blocks.js';
 import { OrderBlockSignal } from './OrderBlockSignal.jsx';
+import { CompanyInfo } from './CompanyInfo.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
 import logoUrl from './assets/profnitt-logo.webp';
 
@@ -294,6 +295,7 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
           ].filter(([, value]) => value != null && value !== '—' && value !== '₹—').map(([key, value]) => <div key={key}><small>{key}</small><b>{value}</b></div>)}
         </div>
         <OrderBook row={row} book={book}/>
+        <CompanyInfo api={API} segment={row.exchangeSegment} securityId={row.securityId} />
         {row.url && <a className="detail-external" href={row.url} target="_blank" rel="noopener noreferrer">View full stock details <span aria-hidden="true">↗</span></a>}
       </section>
     </div>

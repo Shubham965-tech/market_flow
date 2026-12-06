@@ -137,3 +137,50 @@
 .company-info ul { padding-left: 18px; }
 .company-info li + li { margin-top: 6px; }
 .company-info-error button { background: #25222a; border: 1px solid #57505e; border-radius: 5px; padding: 4px 9px; }
+
+.stock-directory {
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border: 1px solid #303033;
+  border-radius: 9px;
+  background: #19191b;
+  font-size: 13px;
+}
+.stock-directory summary { width: fit-content; cursor: pointer; }
+.stock-directory-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0 8px; }
+.stock-directory-filter input {
+  width: min(100%, 300px);
+  padding: 7px 9px;
+  border: 1px solid #57505e;
+  border-radius: 6px;
+  background: #151517;
+  color: #f3eff5;
+  font: inherit;
+}
+.stock-directory-filter span, .stock-directory li span { color: #b8b3bf; }
+.stock-directory ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 5px;
+  max-height: 260px;
+  list-style: none;
+  overflow: auto;
+  margin: 0;
+  padding: 3px 5px;
+}
+.stock-directory li { min-width: 0; }
+.stock-directory li button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid #36353c;
+  border-radius: 6px;
+  background: #151517;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.stock-directory li button:hover { border-color: #e34b97; }
+.stock-directory li span { font-size: 11px; }
+.stock-profile { color: #d8d0dc; font-size: 13px; line-height: 1.5; }
+.stock-exchange-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }

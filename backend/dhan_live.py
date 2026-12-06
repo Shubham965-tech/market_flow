@@ -43,10 +43,13 @@ def safe_error(prefix,e):
     return f'{prefix}: {type(e).__name__}'+(f' (HTTP {code})' if isinstance(code,int) else '')
 
 def tls():
+    context = ssl.create_default_context()
     try:
         import certifi
-        return ssl.create_default_context(cafile=certifi.where())
-    except ImportError:return ssl.create_default_context()
+    except ImportError:
+        return context
+    context.load_verify_locations(cafile=certifi.where())
+    return context
 
 def broadcast_interval():
     return max(.05, min(1, float(os.getenv("NIFTY500_BROADCAST_SECONDS", "0.05"))))
@@ -172,7 +175,7 @@ def read_master(text):
                 result[('IDX_I',sid)]=dict(id=f'D:IDX_I:{sid}',symbol=label,securityId=sid,exchangeSegment='IDX_I',equity=False)
             continue
         if e not in ('NSE','BSE') or segment!='E' or inst!='EQUITY' or not sym or sym.endswith('-RE'):continue
-        if e=='NSE' and series and series not in ('EQ','BE','BZ','SM','ST'):continue
+        if e=='NSE' and series and series not in ('EQ','BE','BZ','SM','ST','RR'):continue
         try:sid=int(r.get('SEM_SMST_SECURITY_ID') or r.get('SECURITY_ID') or '')
         except (KeyError,ValueError):continue
         seg=e+'_EQ'; result[(seg,sid)]=dict(id=f'D:{seg}:{sid}',securityId=sid,exchangeSegment=seg,venue=e[0],symbol=sym,name=r.get('SM_SYMBOL_NAME') or r.get('SEM_CUSTOM_SYMBOL') or sym,equity=True,series=series,isin=valid_isin(r.get('ISIN') or r.get('ISIN_CODE') or r.get('SEM_ISIN')),url='https://www.nseindia.com/get-quotes/equity?symbol='+quote(sym,safe='') if e=='NSE' else f'https://www.bseindia.com/stock-share-price/stock/{quote(sym,safe="")}/{sid}/')
@@ -193,34 +196,38 @@ def load_master():
     return parsed
 
 def enrich_isins(master, token, client):
-    """Dhan segment master includes ISIN, unlike the compact CSV. Keep the
-    original trading symbol and security ID; use exact-symbol fallback if unavailable."""
-    from concurrent.futures import ThreadPoolExecutor
-    def get(segment):
-        path=ROOT/'data_cache'/f'dhan_identity_{segment}.csv'
+    """Fill missing NSE identities from Dhan's detailed instrument master."""
+    path = ROOT / 'data_cache' / 'dhan_identity_NSE_EQ.csv'
+    try:
+        if not path.exists() or time.time() - path.stat().st_mtime > 86400:
+            req = Request('https://api.dhan.co/v2/instrument/NSE_EQ',
+                          headers={'access-token': token, 'client-id': client})
+            with urlopen(req, timeout=8, context=tls()) as response:
+                raw = response.read(30_000_000)
+            text = raw.decode('utf-8-sig')
+            columns = csv.DictReader(io.StringIO(text)).fieldnames or []
+            if not {'SECURITY_ID', 'ISIN'}.issubset(columns):
+                raise ValueError('Missing identity columns in Dhan NSE instrument master')
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix('.tmp')
+            temporary.write_bytes(raw)
+            temporary.replace(path)
+        else:
+            text = path.read_text(encoding='utf-8-sig')
+    except (OSError, HTTPReadError, ValueError):
         try:
-            if not path.exists() or time.time()-path.stat().st_mtime>86400:
-                req=Request('https://api.dhan.co/v2/instrument/'+segment,headers={'access-token':token,'client-id':client})
-                with urlopen(req,timeout=8,context=tls()) as f:raw=f.read(30_000_000)
-                text=raw.decode('utf-8-sig')
-                if 'ISIN' not in text.splitlines()[0]:raise ValueError('Missing ISIN column')
-                path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
-            else:text=path.read_text(encoding='utf-8-sig')
-        except Exception:
-            if not path.exists():return {}
-            text=path.read_text(encoding='utf-8-sig')
-        out={}
-        for row in csv.DictReader(io.StringIO(text)):
-            isin=valid_isin(row.get('ISIN') or row.get('ISIN_CODE') or row.get('SEM_ISIN'))
-            try:sid=int(row.get('SECURITY_ID') or row.get('SEM_SMST_SECURITY_ID') or '')
-            except (ValueError,TypeError):continue
-            if isin:out[(segment,sid)]=isin
-        return out
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        for result in pool.map(get,('NSE_EQ','BSE_EQ')):
-            for k,isin in result.items():
-                if k in master:master[k]['isin']=isin
-    return sum(bool(m.get('isin')) for m in master.values())
+            text = path.read_text(encoding='utf-8-sig')
+        except (OSError, ValueError):
+            return
+
+    for row in csv.DictReader(io.StringIO(text)):
+        isin = valid_isin(row.get('ISIN'))
+        try:
+            key = ('NSE_EQ', int(row.get('SECURITY_ID') or ''))
+        except ValueError:
+            continue
+        if isin and key in master and not master[key].get('isin'):
+            master[key]['isin'] = isin
 
 def subscribe(ws,keys,code):
     for i in range(0,len(keys),100):
@@ -231,6 +238,7 @@ class Live:
         self.token=os.getenv('DHAN_ACCESS_TOKEN','');self.client=os.getenv('DHAN_CLIENT_ID','');self.stop=threading.Event();self.lock=threading.RLock();self.master={};self.quotes={};self.hist=defaultdict(lambda:deque(maxlen=150));self.books={};self.wanted={};self.depth_status='Connecting to Dhan depth';self.depth_connected=False;self.depth_active=set();self.prewarm=[];self.depth_packets=0;self.full_depth_packets=0;self.error=None;self.connections=0;self.received=0;self.last_received=None;self.lags=deque(maxlen=1000);self.data=None;self.history_cache={};self.history_lock=threading.Lock();self.started=time.monotonic();self.day=None;self.rev=0;self.last_published_packets=-1;self.packet_revision=0;self.publish_ms=None;self.socket_errors={};self.subscribed=0;self.expected_sockets=0;self.last_stock_received=None;self.stock_packets=0;self.index_packets=0;self.last_index_received=None;self.subscribed_keys=set();self.prev_close_days={};self.stage='Not started';self.previous_close_packets=0;self.packet_codes=defaultdict(int);self.invalid_frames=0;self.quote_close_candidates=0;self.quote_close_used=0
         self.quick_books={};self.depth_sort='pct';self.depth_wake=threading.Event();self.master_isins=0;self.nse_full_packets=0
         self.universe_id=None;self.member_count=0;self.membership_info={};self.unmatched_symbols=[];self.cache_path=ROOT/'data_cache'/'dhan_nifty500_last_session.json';self.cached=None;self.cache_write_lock=threading.Lock();self.cache_error=None;self.bootstrap_status='Not requested';self.bootstrap_rows=0;self.cache_started=False;self.cached_rows={}
+        self.constituents = []
         self.quote_arrivals={};self.quote_checks={};self.quote_attempts={};self.focused={};self.recovery_wake=threading.Event();self.rest_lock=threading.Lock();self.rest_next=0;self.recovery_status='Not requested';self.recovery_updates=0;self.recovery_checks=0
         self.rest_books={};self.book_attempts={};self.book_resub_attempts={};self.book_recovery_checks=0;self.book_resubscriptions=0
         self.history_slots=threading.BoundedSemaphore(3);self.history_rate_lock=threading.Lock();self.history_next=0
@@ -458,7 +466,24 @@ class Live:
                 self.stage='Loading Nifty 500 constituents'
                 members,info=load_constituents(ROOT,tls());self.member_count=len(members);self.membership_info=info
                 self.stage='Matching Nifty 500 to Dhan instrument master'
-                master=load_master();self.master,self.unmatched_symbols=restrict_master(master,members)
+                master = load_master()
+                eligible, unmatched = restrict_master(master, members)
+                if unmatched:
+                    enrich_isins(master, self.token, self.client)
+                    eligible, unmatched = restrict_master(master, members)
+                listings = {(row['symbol'].strip().upper(), row['series']): row
+                            for (segment, _), row in eligible.items() if segment == 'NSE_EQ'}
+                directory = [
+                    listings.get((symbol, series)) or {
+                        'id': f'NSE:{symbol}:{series}', 'symbol': symbol, 'series': series, 'isin': isin,
+                        'url': 'https://www.nseindia.com/get-quotes/equity?symbol=' + quote(symbol, safe=''),
+                    }
+                    for (symbol, series), isin in sorted(members.items())
+                ]
+                with self.lock:
+                    self.master = eligible
+                    self.unmatched_symbols = unmatched
+                    self.constituents = directory
                 if not any(k[0]=='NSE_EQ' for k in self.master):raise ValueError('No Nifty 500 instruments matched Dhan')
                 self.universe_id=fingerprint(members);self.error=None;break
             except Exception as e:

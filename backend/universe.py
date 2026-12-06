@@ -51,21 +51,38 @@ def load_constituents(root,context):
 
 def restrict_master(master,members):
     """One NSE listing per official constituent. Never include BSE or extras."""
-    eligible={k:m for k,m in master.items() if k[0]=='IDX_I'}
-    matched={}
-    for k,m in master.items():
-        if k[0]!='NSE_EQ':continue
-        sym=str(m.get('symbol') or '').strip().upper();series=str(m.get('series') or '').strip().upper()
+    eligible = {key: row for key, row in master.items() if key[0] == 'IDX_I'}
+    members_by_isin = {isin: identity for identity, isin in members.items()}
+    members_by_symbol = {}
+    for identity in members:
+        members_by_symbol.setdefault(identity[0], []).append(identity)
+
+    matched = {}
+    for key, row in master.items():
+        if key[0] != 'NSE_EQ':
+            continue
+        symbol = str(row.get('symbol') or '').strip().upper()
+        series = str(row.get('series') or '').strip().upper()
+        identity = (symbol, series)
+        known_isin = valid_isin(row.get('isin'))
+        exact_series = identity in members
+        if not exact_series and known_isin:
+            # An identical ISIN verifies the security when NSE and Dhan disagree on series.
+            official = members_by_isin.get(known_isin)
+            if official and official[0] == symbol:
+                identity = official
         if not series:
-            choices=[x for x in members if x[0]==sym]
-            if len(choices)!=1:continue
-            ident=choices[0]
-        else:ident=(sym,series)
-        if ident not in members:continue
-        isin=members[ident];known=valid_isin(m.get('isin'))
-        if known and known!=isin:continue
-        # Prefer the master row that explicitly matches the official series and ISIN.
-        priority=(bool(series),bool(known),-k[1])
-        if ident not in matched or priority>matched[ident][0]:matched[ident]=(priority,k,{**m,'isin':isin,'series':ident[1]})
-    for _,k,m in matched.values():eligible[k]=m
-    return eligible,sorted(s for s,series in members if (s,series) not in matched)
+            choices = members_by_symbol.get(symbol, [])
+            if len(choices) == 1:
+                identity = choices[0]
+        isin = members.get(identity)
+        if not isin or (known_isin and known_isin != isin):
+            continue
+        # An exact series takes precedence when Dhan lists the same security twice.
+        priority = (exact_series, bool(known_isin), -key[1])
+        if identity not in matched or priority > matched[identity][0]:
+            matched[identity] = (priority, key, {**row, 'isin': isin, 'series': identity[1]})
+
+    for _, key, row in matched.values():
+        eligible[key] = row
+    return eligible, sorted(symbol for symbol, series in members if (symbol, series) not in matched)

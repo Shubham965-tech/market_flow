@@ -8,6 +8,7 @@ import { applyMarketFrame } from './market-state.js';
 import { expectedCandleClose, findOrderBlocks, orderBlockSignal } from './order-blocks.js';
 import { OrderBlockSignal } from './OrderBlockSignal.jsx';
 import { CompanyInfo } from './CompanyInfo.jsx';
+import { StockDirectory } from './StockDirectory.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
 import logoUrl from './assets/profnitt-logo.webp';
 
@@ -212,19 +213,20 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
   const [detail,setDetail]=useState(null);
   const [detailConnection,setDetailConnection]=useState('connecting');
   useEffect(()=>{
+    if (!initialRow.securityId) return;
     setDetail(null);
     const stream=connectStream(API,`/ws/stock?segment=${encodeURIComponent(initialRow.exchangeSegment)}&id=${initialRow.securityId}`,setDetail,setDetailConnection);
     return ()=>stream.close();
   },[initialRow.exchangeSegment,initialRow.securityId]);
   const row=detail?.row||initialRow;
-  const feedStatus=detailConnection==='open' && detail?.row ? detail.status : 'stale';
+  const feedStatus=detailConnection==='open' && detail ? detail.status : 'stale';
   const statusRef=useRef(feedStatus);
   statusRef.current=feedStatus;
   const book=detailConnection==='open'?detail?.book:detail?.book?{...detail.book,status:'delayed'}:{status:'waiting',reason:'Connecting…'};
   const [history,setHistory]=useState(null);
   const day=row.timestamp?.slice(0,10);
-  const historyStatus=history?.day===day ? history.status : 'loading';
-  const backfill=history?.day===day ? history.points : undefined;
+  const historyStatus=history?.day===day ? history?.status : 'loading';
+  const backfill=history?.day===day ? history?.points : undefined;
   useEffect(()=>{
     if(!row.securityId||!day)return;
     const controller=new AbortController();
@@ -271,16 +273,20 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
     return () => window.removeEventListener('keydown', key);
   }, [onClose]);
 
+  const isHfcl = row.isin === 'INE548A01028';
   return (
     <div className="overlay" onClick={onClose}>
       <section role="dialog" aria-modal="true" aria-label={`${row.symbol} details`} className={`detail ${row.pct > 0 ? 'up' : 'down'}`} onClick={e => e.stopPropagation()}>
         <button className="close" onClick={onClose} aria-label="Close stock details">×</button>
-        <p className="eyebrow">{row.name || 'Stock overview'}</p>
+        <p className="eyebrow">{isHfcl ? 'HFCL Limited (Himachal Futuristic Communications Limited)' : row.name || 'Stock overview'}</p>
         <h1>{row.symbol}</h1>
-        <div className="detail-price">₹{money(row.price)} <span>{percent(row.pct)}</span></div>
+        {isHfcl && <p className="stock-profile">Telecom infrastructure and networking technology company based in Gurugram, India.</p>}
+        {row.price == null
+          ? <p className="muted">NSE quote unavailable</p>
+          : <div className="detail-price">₹{money(row.price)} <span>{percent(row.pct)}</span></div>}
         <div className="detail-chart"><Chart row={chartRow} big /></div>
-        <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>
-        {combined.length<=1&&historyStatus&&historyStatus!=='updated'&&<p className="muted">{historyStatus==='loading'?'Loading chart…':'History unavailable · retrying'}</p>}
+        {row.timestamp && <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>}
+        {day&&combined.length<=1&&historyStatus&&historyStatus!=='updated'&&<p className="muted">{historyStatus==='loading'?'Loading chart…':'History unavailable · retrying'}</p>}
         <OrderBlockSignal signal={signal} historyStatus={historyStatus} formatPrice={money} formatTime={time} />
         <div className="detail-grid">
           {[
@@ -294,9 +300,12 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
             ['Day low', row.low == null ? '—' : `₹${money(row.low)}`],
           ].filter(([, value]) => value != null && value !== '—' && value !== '₹—').map(([key, value]) => <div key={key}><small>{key}</small><b>{value}</b></div>)}
         </div>
-        <OrderBook row={row} book={book}/>
-        <CompanyInfo api={API} segment={row.exchangeSegment} securityId={row.securityId} />
-        {row.url && <a className="detail-external" href={row.url} target="_blank" rel="noopener noreferrer">View full stock details <span aria-hidden="true">↗</span></a>}
+        {row.securityId && <OrderBook row={row} book={book}/>}
+        {row.securityId && <CompanyInfo api={API} segment={row.exchangeSegment} securityId={row.securityId} />}
+        <div className="stock-exchange-links">
+          {row.url && <a className="detail-external" href={row.url} target="_blank" rel="noopener noreferrer">{isHfcl ? 'NSE · HFCL' : 'View full stock details'} <span aria-hidden="true">↗</span></a>}
+          {isHfcl && <a className="detail-external" href="https://www.bseindia.com/stock-share-price/hfcl-ltd/hfcl/500183/" target="_blank" rel="noopener noreferrer">BSE · 500183 <span aria-hidden="true">↗</span></a>}
+        </div>
       </section>
     </div>
   );
@@ -375,10 +384,12 @@ function App() {
           <span className="down">▼ {count(breadth.Declines)} DEC</span>
           <span>{count(breadth.Unchange)} FLAT</span>
           <div className="breadth-bar"><i style={{ width: `${total ? breadth.Advances / total * 100 : 0}%` }} /><i style={{ width: `${total ? breadth.Unchange / total * 100 : 0}%` }} /><i style={{ width: `${total ? breadth.Declines / total * 100 : 0}%` }} /></div>
-          <span className="total">{count(breadth.Total)} NIFTY 500 STOCKS</span>
+          <span className="total">{count(breadth.Total)} WITH QUOTES</span>
         </div>
         <div className="controls"><label>RANK BY <select aria-label="Rank stocks by" value={sort} onChange={e=>setSort(e.target.value)}><option value="pct">Change %</option><option value="value">Traded value</option><option value="volume">Volume</option></select></label></div>
       </div>
+
+      <StockDirectory api={API} onSelect={setSelected} />
 
       {(!data?.breadth?.Total && (err || response?.error || status==='waiting' || status==='closed')) && (
         <div className="notice" title={response?.error || err || response?.stream?.stage}>{status==='closed'?'Market closed · waiting for last session':err||response?.error?(response?.error?.startsWith('Nifty 500 setup failed')?'Nifty 500 setup unavailable · see backend status':'Market data unavailable'):'Connecting to market data…'}</div>

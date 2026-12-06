@@ -107,6 +107,15 @@ def status():
     return live.status()
 
 
+@app.get('/api/constituents')
+def constituents():
+    with live.lock:
+        directory = live.constituents
+    if not directory:
+        raise HTTPException(503, 'Nifty 500 directory is unavailable')
+    return {'stocks': directory}
+
+
 @app.get('/api/history')
 def history(segment: str, id: int, day: str):
     return live.candles(segment, id, day)

@@ -1,8 +1,10 @@
 import tempfile, unittest, time
 from pathlib import Path
 from unittest.mock import patch
+from fastapi.testclient import TestClient
+import app
 from universe import parse_constituents, restrict_master, fingerprint, load_constituents
-from dhan_live import Live
+from dhan_live import Live, read_master
 from last_session import write_snapshot
 
 class Nifty500Tests(unittest.TestCase):
@@ -23,6 +25,51 @@ class Nifty500Tests(unittest.TestCase):
         self.assertEqual(len(filtered),501);self.assertEqual(missing,[]);self.assertNotIn(('BSE_EQ',801),filtered);self.assertNotIn(('NSE_EQ',802),filtered);self.assertIn(('IDX_I',803),filtered)
         self.assertEqual(filtered['NSE_EQ',1]['isin'],rows['S0','EQ'])
         del master['NSE_EQ',1];self.assertEqual(restrict_master(master,rows)[1],['S0'])
+
+    def test_reit_series_requires_official_membership(self):
+        master = read_master(
+            'SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL,SEM_SERIES\n'
+            'NSE,E,1,EQUITY,MEMBER,RR\n'
+            'NSE,E,2,EQUITY,OTHER,RR\n'
+        )
+        eligible, missing = restrict_master(master, {('MEMBER', 'RR'): 'INE000000001'})
+        self.assertEqual(set(eligible), {('NSE_EQ', 1)})
+        self.assertEqual(missing, [])
+
+    def test_series_mismatch_requires_same_symbol_and_isin(self):
+        key = ('NSE_EQ', 1)
+        master = {key: self.row(*key, 'MEMBER', 'EQ')}
+        members = {('MEMBER', 'BE'): 'INE000000001'}
+        self.assertEqual(restrict_master(master, members)[1], ['MEMBER'])
+        master[key]['isin'] = 'INE000000002'
+        self.assertEqual(restrict_master(master, members)[1], ['MEMBER'])
+        master[key]['isin'] = 'INE000000001'
+        self.assertEqual(set(restrict_master(master, members)[0]), {key})
+        master[key]['symbol'] = 'OTHER'
+        self.assertEqual(restrict_master(master, members)[1], ['MEMBER'])
+
+    def test_directory_lists_all_constituents_without_quotes(self):
+        members = self.members()
+        key = ('NSE_EQ', 1)
+        live = Live()
+        with patch('dhan_live.load_constituents', return_value=(members, {})), \
+             patch('dhan_live.load_master', return_value={key: self.row(*key, 'S0')}), \
+             patch('dhan_live.enrich_isins'), patch('dhan_live.threading.Thread'), \
+             patch.object(live, 'restore_cache'):
+            live.run()
+
+        with patch.object(app, 'live', live):
+            client = TestClient(app.app)
+            self.addCleanup(client.close)
+            response = client.get('/api/constituents')
+
+        self.assertEqual(response.status_code, 200)
+        stocks = {row['symbol']: row for row in response.json()['stocks']}
+        self.assertEqual(set(stocks), {symbol for symbol, _ in members})
+        self.assertEqual(stocks['S0']['securityId'], 1)
+        self.assertNotIn('securityId', stocks['S1'])
+        self.assertEqual(live.quotes, {})
+
     def test_no_unlisted_ingest_or_rank(self):
         live=Live();live.universe_id='test';live.member_count=500;live.master={('NSE_EQ',1):self.row('NSE_EQ',1,'S0')};live.subscribed_keys=set(live.master)
         for key,p in [(('NSE_EQ',1),102),(('NSE_EQ',2),150),(('BSE_EQ',1),50)]:

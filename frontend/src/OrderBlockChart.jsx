@@ -9,7 +9,7 @@ const RIGHT = WIDTH - 10;
 const QUOTE_X = RIGHT - 31;
 
 export const OrderBlockChart = memo(function OrderBlockChart({
-  candles, formingCandle, block, symbol, price, tradeAt, dailyClose, liveQuote, formatPrice, formatTime,
+  candles, formingCandle, block, symbol, price, tradeAt, plan, dailyClose, liveQuote, formatPrice, formatTime,
 }) {
   const chart = useMemo(() => orderBlockChartData(candles, block, price, formingCandle),
     [candles, block, price, formingCandle]);
@@ -20,17 +20,21 @@ export const OrderBlockChart = memo(function OrderBlockChart({
   const end = last.ms + MINUTE;
   const start = Math.min(visible[0].ms - MINUTE, end - 12 * MINUTE);
   const x = timestamp => LEFT + (timestamp - start) / (end - start) * (QUOTE_X - LEFT);
-  const padding = Math.max((max - min) * .12, max * .0001, .01);
-  const y = value => 7 + (max + padding - value) / (max - min + 2 * padding) * (HEIGHT - 29);
+  const targets = plan?.targets ?? [];
+  const low = Math.min(min, ...targets.map(target => target.price));
+  const high = Math.max(max, ...targets.map(target => target.price));
+  const padding = Math.max((high - low) * .12, high * .0001, .01);
+  const y = value => 7 + (high + padding - value) / (high - low + 2 * padding) * (HEIGHT - 29);
   const candleWidth = Math.min(22, (x(start + MINUTE) - LEFT) * .64);
   const origin = block ? Math.max(LEFT, x(Date.parse(block.originAt)) - candleWidth / 2 - 3) : null;
   const levels = [
-    { key: 'resistance', label: 'Resistance', value: resistance },
-    { key: 'support', label: 'Support', value: support },
+    { key: 'resistance', label: 'Resistance', value: plan?.side === 'buy' && targets.length ? null : resistance },
+    { key: 'support', label: 'Support', value: plan?.side === 'sell' && targets.length ? null : support },
     { key: 'liquidity', label: 'Potential liquidity', value: liquidity },
+    ...targets.map(({ label, price }, i) => ({ key: `target-${i + 1}`, label, value: price })),
   ].filter(level => level.value != null);
   const hasQuote = Number.isFinite(price) && price > 0;
-  const priceLabel = hasQuote ? dailyClose ? 'Daily close' : 'Last price' : 'Last candle close';
+  const priceLabel = plan ? 'Entry reference' : hasQuote ? dailyClose ? 'Daily close' : 'Last price' : 'Last candle close';
   const zoneLabel = block ? `Order block ₹${formatPrice(block.low)}–₹${formatPrice(block.high)}` : '';
   const zoneLabelRight = origin > WIDTH * .51;
   const zoneLabelY = block && y(block.low) > HEIGHT - 55 ? y(block.high) - 8 : block ? y(block.low) + 16 : 0;
@@ -66,7 +70,7 @@ export const OrderBlockChart = memo(function OrderBlockChart({
         {levels.map(({ key, label, value }) => {
           const guideY = y(value);
           const nearZoneLabel = block && Math.abs(guideY + 16 - zoneLabelY) < 18;
-          const alignRight = nearZoneLabel && !zoneLabelRight;
+          const alignRight = nearZoneLabel ? !zoneLabelRight : key === 'target-1';
           return (
             <text key={key} aria-hidden="true" className={`ob-annotation ob-annotation--${key}`}
               x={alignRight ? RIGHT - 6 : LEFT + 6} y={Math.min(HEIGHT - 21, guideY + 16)}

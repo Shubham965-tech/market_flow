@@ -140,6 +140,7 @@
 .order-block-chart svg{display:block;width:100%;height:auto}
 .ob-guide{stroke:#7890ad;stroke-opacity:.68;stroke-width:1.4;stroke-dasharray:5 7}
 .ob-guide--liquidity{stroke:#ffb744;stroke-opacity:1;stroke-width:1.8}
+.ob-guide--target-1,.ob-guide--target-2{stroke:var(--ob-accent);stroke-opacity:.72}
 .ob-zone{
   fill:var(--ob-zone-fill);stroke:var(--ob-accent);stroke-opacity:.86;stroke-width:1.5;
   transform-box:fill-box;transform-origin:left center;
@@ -159,6 +160,7 @@
   stroke-width:4;stroke-linejoin:round;font-variant-numeric:tabular-nums;
 }
 .ob-annotation--zone{fill:var(--ob-accent)}
+.ob-annotation--target-1,.ob-annotation--target-2{fill:var(--ob-accent)}
 .ob-annotation--liquidity,.ob-liquidity-dot{fill:#ffb744}
 .ob-liquidity-dot{filter:drop-shadow(0 0 6px #ffad44)}
 .ob-last-line{stroke:var(--ob-accent);stroke-width:1.8;stroke-dasharray:3 4}
@@ -176,10 +178,19 @@
 .ob-chart-key::before{content:"";border-top:2px dashed #8190a5}
 .ob-chart-key--zone::before{height:8px;border:1px solid var(--ob-accent);background:var(--ob-zone-fill)}
 .ob-chart-key--zone dt{color:var(--ob-accent)}
+.ob-chart-key--target-1::before,.ob-chart-key--target-2::before{border-color:var(--ob-accent)}
+.ob-chart-key--target-1 dt,.ob-chart-key--target-2 dt{color:var(--ob-accent)}
 .ob-chart-key--liquidity::before{border-color:#ffb13f}
 .ob-chart-key--liquidity dt{color:#ffb13f}
 .ob-chart-key--price::before{width:7px;height:7px;margin-left:3px;border:0;border-radius:50%;background:var(--ob-accent)}
 .ob-chart-key dd{grid-column:2;font-weight:600}
+.ob-trade-plan,.ob-depth-evidence{margin-top:12px;padding:10px 12px;border:1px solid #304051;border-radius:9px;background:#101923}
+.ob-trade-plan h3,.ob-depth-evidence h3{margin:0;color:#e5eefb;font-size:12px}
+.ob-evidence-heading{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.ob-evidence-heading span{color:#a5b9d1;font-size:11px}
+.ob-evidence-heading .ob-depth-persistent,.ob-metrics strong{color:var(--ob-accent)}
+.ob-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:7px 12px;margin:7px 0 0}
+.ob-metrics strong{margin-left:3px;white-space:nowrap;font-size:11px}
 .detail-price-history{margin:12px 0;color:#c8c2d2;font-size:12px}
 .detail-price-history summary{width:fit-content;cursor:pointer}
 .detail-price-history .detail-chart{

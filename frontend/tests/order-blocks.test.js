@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {findOrderBlocks, orderBlockChartData, orderBlockSignal} from '../src/order-blocks.js';
+import {findOrderBlocks, orderBlockChartData, orderBlockPlan, orderBlockSignal} from '../src/order-blocks.js';
 
 const day = '2026-12-04';
 function candle(i, open, high, low, close) {
@@ -108,4 +108,26 @@ test('the forming candle updates chart bounds without setting completed-candle l
   const alreadyClosed = orderBlockChartData(analysis.candles, null, 102, retest);
   assert.equal(alreadyClosed.visible.length, analysis.candles.length);
   assert.equal(alreadyClosed.visible.at(-1).forming, undefined);
+});
+
+test('trade plan uses the latest entry reference and reports each directional target separately', () => {
+  const bars = [102,103,107,103,102,105,102,101,102].map(
+    (high, i) => candle(i, 100, high, 200-high, 100),
+  );
+  const analysis = findOrderBlocks(bars, day);
+  const bullish = orderBlockPlan(analysis.candles, { side:'buy', low:99, high:100 }, 101);
+  assert.equal(bullish.invalidation, 99);
+  assert.equal(bullish.risk, 2);
+  assert.deepEqual(bullish.targets, [
+    { label:'R1', price:105, rewardRisk:2 },
+    { label:'R2', price:107, rewardRisk:3 },
+  ]);
+  const bearish = orderBlockPlan(analysis.candles, { side:'sell', low:100, high:101 }, 99);
+  assert.equal(bearish.invalidation, 101);
+  assert.deepEqual(bearish.targets, [
+    { label:'S1', price:95, rewardRisk:2 },
+    { label:'S2', price:93, rewardRisk:3 },
+  ]);
+  assert.equal(orderBlockPlan(analysis.candles, null, 101), null);
+  assert.deepEqual(orderBlockPlan(analysis.candles, { side:'buy', low:105, high:107 }, 107).targets, []);
 });

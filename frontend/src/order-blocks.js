@@ -66,6 +66,42 @@ export function findOrderBlocks(history, day) {
   return { blocks, candles: bars, ready: run > BASELINE_BARS, latestMs: bars.at(-1)?.ms, latestIndex: bars.length-1 };
 }
 
+function swingLevels(candles) {
+  const swingHighs = [];
+  const swingLows = [];
+  for (let i = 2; i < candles.length - 2; i++) {
+    const window = candles.slice(i - 2, i + 3);
+    if (window[4].ms - window[0].ms !== 4 * MINUTE) continue;
+    const pivot = candles[i];
+    const neighbors = [window[0], window[1], window[3], window[4]];
+    if (neighbors.every(candle => candle.high < pivot.high)) swingHighs.push(pivot.high);
+    if (neighbors.every(candle => candle.low > pivot.low)) swingLows.push(pivot.low);
+  }
+  return { swingHighs, swingLows };
+}
+
+export function orderBlockPlan(candles, block, entry) {
+  if (!block || !Number.isFinite(entry)) return null;
+  const { side, low, high } = block;
+  const buy = side === 'buy';
+  const direction = buy ? 1 : -1;
+  const invalidation = buy ? low : high;
+  const risk = direction * (entry - invalidation);
+  if (risk <= 0 || (buy ? entry < high : entry > low)) return null;
+
+  const { swingHighs, swingLows } = swingLevels(candles);
+  const extreme = buy ? Math.max(...candles.map(bar => bar.high)) : Math.min(...candles.map(bar => bar.low));
+  const candidates = [...new Set([...(buy ? swingHighs : swingLows), extreme])];
+  const targets = candidates.filter(value => Number.isFinite(value) && direction * (value - entry) > 0)
+    .sort((a, b) => direction * (a - b)).slice(0, 2)
+    .map((price, index) => ({
+      label: `${buy ? 'R' : 'S'}${index + 1}`,
+      price,
+      rewardRisk: direction * (price - entry) / risk,
+    }));
+  return { side, entry, invalidation, risk, targets };
+}
+
 export function orderBlockChartData(candles, block, quote, forming) {
   const completed = candles.at(-1);
   const formingMs = Date.parse(forming?.t);
@@ -81,17 +117,7 @@ export function orderBlockChartData(candles, block, quote, forming) {
   const low = Math.min(...visible.map(candle => candle.low));
   const upper = Math.max(price, block?.high ?? price);
   const lower = Math.min(price, block?.low ?? price);
-  const swingHighs = [];
-  const swingLows = [];
-
-  for (let i = 2; i < visible.length - 2; i++) {
-    const window = visible.slice(i - 2, i + 3);
-    if (window[4].ms - window[0].ms !== 4 * MINUTE) continue;
-    const pivot = visible[i];
-    const neighbors = [window[0], window[1], window[3], window[4]];
-    if (neighbors.every(candle => candle.high < pivot.high)) swingHighs.push(pivot.high);
-    if (neighbors.every(candle => candle.low > pivot.low)) swingLows.push(pivot.low);
-  }
+  const { swingHighs, swingLows } = swingLevels(visible);
 
   const above = swingHighs.filter(level => level > upper);
   const below = swingLows.filter(level => level < lower);

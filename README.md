@@ -70,6 +70,10 @@ Open http://127.0.0.1:5173. The backend listens on 127.0.0.1:3000. `python check
 
 The chart shows a dashed forming candle from the WebSocket trades received so far this minute. Order-block levels and retest confirmation use completed Dhan candles.
 
+When a retest confirms, the trade plan shows the current qualifying price as the entry reference, the zone's far edge as invalidation, and up to two observed targets from completed session candles. Each ratio divides the distance from entry to that target by the distance from entry to invalidation. A candle-close invalidation can produce a different exit price.
+
+Order-book evidence is shown beside the candle signal. The panel tracks Dhan WebSocket bids for a bullish zone and asks for a bearish zone. It looks for visible quantity at least twice the median for that side, within half a zone width of the zone. A level is marked persistent after three distinct snapshots spanning at least three seconds while the panel is open. Stale snapshots, disappeared levels, and depth-source changes reset the observation.
+
 Open a stock from the movers grid or a scanner and look for **Order block** below the price chart. The panel shows **Buy**, **Sell**, or **Wait**, plus the zone and the closing price that invalidates it when a setup is available. The signal uses completed one-minute Dhan OHLC candles for that listing and IST trading date.
 
 - A bullish block uses the full range of the last down candle within the previous four minutes. It requires an up candle that closes above the prior five highs with a body at least 1.25 times the average candle range over the prior ten minutes. The bearish rule mirrors it.

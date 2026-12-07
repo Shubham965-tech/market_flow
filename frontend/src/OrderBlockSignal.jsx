@@ -1,6 +1,5 @@
 import React, { useMemo } from 'react';
 import { OrderBlockChart } from './OrderBlockChart.jsx';
-import { OrderBlockDepth } from './OrderBlockDepth.jsx';
 import { orderBlockPlan } from './order-blocks.js';
 
 const descriptions = {
@@ -13,7 +12,7 @@ const descriptions = {
   none: 'No confirmed setup near the latest price.',
 };
 
-export function OrderBlockSignal({ signal, analysis, row, book, feedStatus, historyStatus, formatPrice, formatTime, formatPercent }) {
+export function OrderBlockSignal({ signal, analysis, row, feedStatus, historyStatus, formatPrice, formatTime, formatPercent }) {
   const { action, status } = signal;
   const block = signal.block || (status !== 'conflict' ? analysis.blocks.at(-1) : undefined);
   const text = status === 'confirmed'
@@ -65,7 +64,6 @@ export function OrderBlockSignal({ signal, analysis, row, book, feedStatus, hist
           <div><dt>Invalidation</dt><dd>Close {block.side === 'buy' ? 'below' : 'above'} ₹{formatPrice(block.side === 'buy' ? block.low : block.high)}</dd></div>
         </dl>
       )}
-      {block && <OrderBlockDepth book={book} block={block} price={row.price} formatPrice={formatPrice} />}
     </section>
   );
 }

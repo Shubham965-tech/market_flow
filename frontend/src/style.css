@@ -184,13 +184,10 @@
 .ob-chart-key--liquidity dt{color:#ffb13f}
 .ob-chart-key--price::before{width:7px;height:7px;margin-left:3px;border:0;border-radius:50%;background:var(--ob-accent)}
 .ob-chart-key dd{grid-column:2;font-weight:600}
-.ob-trade-plan,.ob-depth-evidence{margin-top:12px;padding:10px 12px;border:1px solid #304051;border-radius:9px;background:#101923}
-.ob-trade-plan h3,.ob-depth-evidence h3{margin:0;color:#e5eefb;font-size:12px}
-.ob-evidence-heading{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
-.ob-evidence-heading span{color:#a5b9d1;font-size:11px}
-.ob-evidence-heading .ob-depth-persistent,.ob-metrics strong{color:var(--ob-accent)}
+.ob-trade-plan{margin-top:12px;padding:10px 12px;border:1px solid #304051;border-radius:9px;background:#101923}
+.ob-trade-plan h3{margin:0;color:#e5eefb;font-size:12px}
 .ob-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:7px 12px;margin:7px 0 0}
-.ob-metrics strong{margin-left:3px;white-space:nowrap;font-size:11px}
+.ob-metrics strong{margin-left:3px;white-space:nowrap;font-size:11px;color:var(--ob-accent)}
 .detail-price-history{margin:12px 0;color:#c8c2d2;font-size:12px}
 .detail-price-history summary{width:fit-content;cursor:pointer}
 .detail-price-history .detail-chart{

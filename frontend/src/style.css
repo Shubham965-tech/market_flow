@@ -117,7 +117,6 @@
 }
 .order-block-zone--buy{--ob-accent:var(--neon-up);--ob-zone-fill:#22efa51e;--ob-border:#257650}
 .order-block-zone--sell{--ob-accent:var(--neon-down);--ob-zone-fill:#ff527b1e;--ob-border:#a44260}
-.order-block-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ob-stock{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;min-width:0}
 .detail .ob-stock h1{margin:0;color:#eef5ff;font-size:clamp(21px,3.9vw,33px);overflow-wrap:anywhere}
 .ob-stock-quote{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 10px;font-family:ui-monospace,monospace}
@@ -128,10 +127,6 @@
 .ob-stock-quote[data-price-tone="flat"] span,.ob-stock-missing{color:#9eb3cb;font-size:12px}
 .order-block h2{margin:10px 0 0;font-size:12px;color:#dce8f8}
 .order-block h2 small{margin-left:5px;font-size:10px;font-weight:500;color:#9eb3cb}
-.order-block-action{border-radius:20px;padding:5px 12px;background:#202b3a;color:#dbeaff;font-size:12px;letter-spacing:.06em}
-.order-block--buy .order-block-action,.order-block--sell .order-block-action{
-  background:var(--ob-zone-fill);color:var(--ob-accent);box-shadow:0 0 12px var(--ob-zone-fill)
-}
 .order-block p{margin:5px 0 0;color:#b8b3bf;font-size:12px}
 .order-block-invalidation{margin:8px 0 0}
 .order-block dt{font-size:11px;color:#a3adbc}

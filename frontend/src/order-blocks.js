@@ -4,7 +4,7 @@ const BASELINE_BARS = 10;
 const STRUCTURE_BARS = 5;
 const ORIGIN_BARS = 4;
 const MAX_BLOCK_AGE = 60;
-const SIGNAL_BARS = 3;
+const RETEST_BARS = 3;
 
 export function expectedCandleClose(nowMs) {
   return Math.floor((nowMs - PUBLICATION_GRACE) / MINUTE) * MINUTE;
@@ -135,29 +135,29 @@ export function orderBlockChartData(candles, block, quote, forming) {
   };
 }
 
-export function orderBlockSignal(analysis, { price, tradeMs, feedStatus, nowMs = Date.now() }) {
+export function orderBlockSetup(analysis, { price, tradeMs, feedStatus, nowMs = Date.now() }) {
   const { blocks, latestIndex, latestMs, ready } = analysis;
-  if (feedStatus === 'closed') return { action: 'wait', status: 'closed' };
-  if (!ready) return { action: 'wait', status: 'collecting' };
+  if (feedStatus === 'closed') return { status: 'closed' };
+  if (!ready) return { status: 'collecting' };
   if (feedStatus !== 'connected' || !Number.isFinite(tradeMs) || !Number.isFinite(price)
       || latestMs < expectedCandleClose(nowMs)
       || tradeMs-latestMs >= 2*MINUTE || latestMs-tradeMs > MINUTE) {
-    return { action: 'wait', status: 'delayed' };
+    return { status: 'delayed' };
   }
 
   const setups = blocks.filter(block => {
     const distance = block.side === 'buy' ? price-block.high : block.low-price;
-    return block.retestIndex != null && latestIndex-block.retestIndex < SIGNAL_BARS
+    return block.retestIndex != null && latestIndex-block.retestIndex < RETEST_BARS
       && tradeMs >= block.retestMs && distance >= 0 && distance <= block.high-block.low;
   });
   if (setups.some(block => block.side === 'buy') && setups.some(block => block.side === 'sell')) {
-    return { action: 'wait', status: 'conflict' };
+    return { status: 'conflict' };
   }
-  const signal = setups.reduce((latest, block) => !latest || block.retestIndex >= latest.retestIndex ? block : latest, null);
-  if (signal) return { action: signal.side, status: 'confirmed', block: signal };
+  const confirmed = setups.reduce((latest, block) => !latest || block.retestIndex >= latest.retestIndex ? block : latest, null);
+  if (confirmed) return { status: 'confirmed', block: confirmed };
 
   const pending = blocks.filter(block => block.retestIndex == null
     && (block.side === 'buy' ? price >= block.low : price <= block.high));
   const block = pending.at(-1);
-  return { action: 'wait', status: block ? 'retest' : 'none', block };
+  return { status: block ? 'retest' : 'none', block };
 }

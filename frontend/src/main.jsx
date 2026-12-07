@@ -5,8 +5,8 @@ import { sortSectors, observedPoints, smoothPath, mergeSessionHistory, rankMover
 import { OrderBook } from './OrderBook.jsx';
 import { connectStream } from './stream.js';
 import { applyMarketFrame } from './market-state.js';
-import { expectedCandleClose, findOrderBlocks, orderBlockSignal } from './order-blocks.js';
-import { OrderBlockSignal } from './OrderBlockSignal.jsx';
+import { expectedCandleClose, findOrderBlocks, orderBlockSetup } from './order-blocks.js';
+import { OrderBlockPanel } from './OrderBlockPanel.jsx';
 import { CompanyInfo } from './CompanyInfo.jsx';
 import { StockDirectory } from './StockDirectory.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
@@ -274,7 +274,7 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
   },[row.securityId,row.exchangeSegment,day]);
   const combined=useMemo(()=>mergeSessionHistory(backfill,row.history,day),[row.history,backfill,day]);
   const blockAnalysis=useMemo(()=>findOrderBlocks(backfill||[],day),[backfill,day]);
-  const signal=orderBlockSignal(blockAnalysis,{
+  const setup=orderBlockSetup(blockAnalysis,{
     price:row.price, tradeMs:Date.parse(row.timestamp), feedStatus:historyStatus==='unavailable' && feedStatus!=='closed' ? 'stale' : feedStatus,
   });
   const chartRow={...row,history:combined};
@@ -291,7 +291,7 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
         <button className="close" onClick={onClose} aria-label="Close stock details">×</button>
         <p className="eyebrow">{isHfcl ? 'HFCL Limited (Himachal Futuristic Communications Limited)' : row.name || 'Stock overview'}</p>
         {isHfcl && <p className="stock-profile">Telecom infrastructure and networking technology company based in Gurugram, India.</p>}
-        <OrderBlockSignal signal={signal} analysis={blockAnalysis} row={row} feedStatus={feedStatus}
+        <OrderBlockPanel setup={setup} analysis={blockAnalysis} row={row} feedStatus={feedStatus}
           historyStatus={historyStatus} formatPrice={money} formatTime={time} formatPercent={percent} />
         {row.priceSource === 'dailyClose'
           ? <p className="muted">Dhan daily close · {date(row.timestamp)}</p>

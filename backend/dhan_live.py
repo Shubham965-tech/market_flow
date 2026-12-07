@@ -15,6 +15,7 @@ from session import session_open
 from last_session import read_snapshot,write_snapshot,prefer_cache,last_session_day,snapshot_quote
 from identity import unique_rows, valid_isin
 from universe import load_constituents, restrict_master, fingerprint
+from order_block_feed import OrderBlockFeed
 
 ROOT=Path(__file__).resolve().parent
 MASTER='https://images.dhan.co/api-data/api-scrip-master.csv'
@@ -239,6 +240,8 @@ class Live:
         self.quick_books={};self.depth_sort='pct';self.depth_wake=threading.Event();self.master_isins=0;self.nse_full_packets=0
         self.universe_id=None;self.member_count=0;self.membership_info={};self.unmatched_symbols=[];self.cache_path=ROOT/'data_cache'/'dhan_nifty500_last_session.json';self.cached=None;self.cache_write_lock=threading.Lock();self.cache_error=None;self.bootstrap_status='Not requested';self.bootstrap_rows=0;self.cache_started=False;self.cached_rows={}
         self.constituents = []
+        self.order_blocks = OrderBlockFeed()
+        self.order_block_day = None
         self.quote_arrivals={};self.quote_checks={};self.quote_attempts={};self.focused={};self.recovery_wake=threading.Event();self.rest_lock=threading.Lock();self.rest_next=0;self.recovery_status='Not requested';self.recovery_updates=0;self.recovery_checks=0
         self.rest_books={};self.book_attempts={};self.book_resub_attempts={};self.book_recovery_checks=0;self.book_resubscriptions=0
         self.history_slots=threading.BoundedSemaphore(3);self.history_rate_lock=threading.Lock();self.history_next=0
@@ -587,6 +590,8 @@ class Live:
                 if connected:
                     with self.lock:
                         self.connections-=1
+                        if not self.connections:
+                            self.order_blocks = OrderBlockFeed()
                         for k in keys_set:
                             if k[0]=='BSE_EQ' and k in self.books:self.books[k]['disconnected']=True
                             if k in self.quick_books:self.quick_books[k]['disconnected']=True
@@ -619,6 +624,12 @@ class Live:
                 elif day>self.day:
                     self.day=day;self.hist.clear();self.quotes={k:{'previousClose':v['previousClose'],'previousCloseSource':v.get('previousCloseSource','code6')} for k,v in self.quotes.items() if 'previousClose' in v and self.prev_close_days.get(k)==day};q=self.quotes.setdefault(key,{})
                 if day!=self.day:return
+                if self.universe_id is not None and key[0] == 'NSE_EQ' and -2 <= now - t <= 60:
+                    if session_open(datetime.fromtimestamp(t, IST)):
+                        if day != self.order_block_day:
+                            self.order_blocks = OrderBlockFeed()
+                            self.order_block_day = day
+                        self.order_blocks.record(key[1], t, p)
                 q.pop('priceSource', None)
                 if not q.get('previousClose') and self.cached:
                     cached_data=self.cached['data']

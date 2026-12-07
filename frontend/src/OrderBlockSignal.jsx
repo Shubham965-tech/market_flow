@@ -11,20 +11,31 @@ const descriptions = {
   none: 'No confirmed setup near the latest price.',
 };
 
-export function OrderBlockSignal({ signal, analysis, row, historyStatus, formatPrice, formatTime }) {
+export function OrderBlockSignal({ signal, analysis, row, feedStatus, historyStatus, formatPrice, formatTime, formatPercent, observed }) {
   const { action, status } = signal;
   const block = signal.block || (status !== 'conflict' ? analysis.blocks.at(-1) : undefined);
   const text = status === 'confirmed'
     ? `Retest confirmed at ${formatTime(signal.block.retestAt)} IST.`
     : descriptions[status === 'collecting' && historyStatus === 'unavailable' ? 'unavailable' : status];
+  const priceTone = row.pct > 0 ? 'up' : row.pct < 0 ? 'down' : 'flat';
   return (
     <section className={`order-block order-block--${action} order-block-zone--${block?.side ?? 'neutral'}`} aria-labelledby="order-block-title">
       <div className="order-block-heading">
-        <h2 id="order-block-title">Order block <small>1 min candles</small></h2>
+        <div className="ob-stock">
+          <h1>{row.symbol}</h1>
+          {row.price == null ? <span className="ob-stock-missing">NSE quote unavailable</span> : (
+            <div className="ob-stock-quote" data-price-tone={priceTone}>
+              <b>₹{formatPrice(row.price)}</b>
+              {Number.isFinite(row.pct) && <span>{formatPercent(row.pct)}</span>}
+            </div>
+          )}
+        </div>
         <strong className="order-block-action" aria-live="polite">{action.toUpperCase()}</strong>
       </div>
+      <h2 id="order-block-title">Order block <small>{observed ? 'Live 1 min candles' : '1 min candles'}</small></h2>
       <OrderBlockChart candles={analysis.candles} block={block} symbol={row.symbol} price={row.price}
-        dailyClose={row.priceSource === 'dailyClose'} formatPrice={formatPrice} formatTime={formatTime} />
+        dailyClose={row.priceSource === 'dailyClose'} liveQuote={feedStatus === 'connected'}
+        formatPrice={formatPrice} formatTime={formatTime} />
       <p>{text}</p>
       {block && (
         <dl className="order-block-invalidation">

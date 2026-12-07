@@ -7,6 +7,7 @@ import { connectStream } from './stream.js';
 import { applyMarketFrame } from './market-state.js';
 import { expectedCandleClose, findOrderBlocks, orderBlockSignal } from './order-blocks.js';
 import { OrderBlockSignal } from './OrderBlockSignal.jsx';
+import { OrderBlockRankings, useOrderBlockRanking } from './OrderBlockRankings.jsx';
 import { CompanyInfo } from './CompanyInfo.jsx';
 import { StockDirectory } from './StockDirectory.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
@@ -87,12 +88,18 @@ export const Chart = React.memo(function Chart({ row, big = false }) {
     const next = event.key==='Home'?0:event.key==='End'?points.length-1:clamp(i+(event.key==='ArrowLeft'?-1:1),0,points.length-1);
     setCursorTime(points[next].ms);
   };
-  return <div className={`chart ${big ? 'big interactive-chart' : ''}`}>
+  const priceTone = row?.pct > 0 ? 'up' : row?.pct < 0 ? 'down' : 'flat';
+  return <div className={`chart ${big ? 'big interactive-chart' : ''}`} data-price-tone={big ? priceTone : undefined}>
     <svg viewBox={`0 0 ${w} ${ht}`} preserveAspectRatio={big ? 'xMidYMid meet' : 'none'} role="img" aria-label={`Price history for ${row?.symbol||'stock'}${big?'. Hover, tap or use arrow keys to inspect recorded prices.':''}`}>
       <defs><linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop offset="0%" stopColor="currentColor" stopOpacity={big ? .26 : .32}/><stop offset="100%" stopColor="currentColor" stopOpacity=".025"/></linearGradient></defs>
       {big && (hi===lo?[.5]:[0,.5,1]).map(n => <g key={n}><line x1={l} x2={w-r} y1={top+n*(ht-bottom-top)} y2={top+n*(ht-bottom-top)} stroke="currentColor" strokeOpacity=".15" strokeDasharray="3 4"/><text x={l-5} y={top+n*(ht-bottom-top)+3} textAnchor="end" fill="#98a4b5" fontSize="9">{money(hi-n*(hi-lo))}</text></g>)}
-      {points.length>1 && <><path d={area} fill={`url(#${fillId})`}/><path d={curve} fill="none" stroke="currentColor" strokeWidth={big?1.8:1.35} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"/></>}
-      <circle cx={last.x} cy={last.y} r={big?3:2} fill="currentColor"/>
+      {points.length>1 && <>
+        <path className="chart-price-area" d={area} fill={`url(#${fillId})`}/>
+        <path className="chart-price-line" pathLength={big ? 1 : undefined} d={curve} fill="none" stroke="currentColor"
+          strokeWidth={big?2.1:1.35} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"/>
+      </>}
+      {big && <circle className="chart-price-halo" cx={last.x} cy={last.y} r="6.5" />}
+      <circle className="chart-price-dot" cx={last.x} cy={last.y} r={big?3:2} fill="currentColor"/>
       {big && <><text x={l} y={ht-5} fill="#98a4b5" fontSize="9">{time(points[0].t)}</text>{duration>0&&<text x={w-r} y={ht-5} fill="#98a4b5" fontSize="9" textAnchor="end">{time(points.at(-1).t)}</text>}</>}
       {big && marker && cursor && <g className="chart-crosshair" pointerEvents="none">
         <line x1={marker.x} x2={marker.x} y1={top} y2={ht-bottom} stroke="#bcb5c5" strokeWidth=".9" strokeDasharray="3 3"/>
@@ -105,7 +112,9 @@ export const Chart = React.memo(function Chart({ row, big = false }) {
     </svg>
     {points.length===1&&<span className="chart-wait">1 price point</span>}
   </div>;
-}, (prev, next) => prev.big === next.big && prev.row?.symbol === next.row?.symbol && prev.row?.history === next.row?.history);
+}, (prev, next) => prev.big === next.big && prev.row?.symbol === next.row?.symbol
+  && prev.row?.history === next.row?.history
+  && (!next.big || Math.sign(prev.row?.pct || 0) === Math.sign(next.row?.pct || 0)));
 
 function Flow({ active, positive, negative, reduced }) {
   const topPaths = useMemo(() => Array.from({ length: 88 }, (_, j) => {
@@ -209,7 +218,7 @@ const Group = React.memo(function Group({ side, rows, onClick, sort }) {
   );
 });
 
-const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
+const Detail = React.memo(function Detail({ row: initialRow, onClose, useObservedCandles, rankedAnalysis }) {
   const [detail,setDetail]=useState(null);
   const [detailConnection,setDetailConnection]=useState('connecting');
   useEffect(()=>{
@@ -262,9 +271,13 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
     return ()=>{controller.abort();clearTimeout(timer);};
   },[row.securityId,row.exchangeSegment,day]);
   const combined=useMemo(()=>mergeSessionHistory(backfill,row.history,day),[row.history,backfill,day]);
-  const blockAnalysis=useMemo(()=>findOrderBlocks(backfill||[],day),[backfill,day]);
+  const blockAnalysis=useMemo(
+    () => useObservedCandles ? rankedAnalysis ?? findOrderBlocks([], day) : findOrderBlocks(backfill || [], day),
+    [backfill, day, rankedAnalysis, useObservedCandles],
+  );
+  const signalHistoryStatus = useObservedCandles ? (rankedAnalysis ? 'updated' : 'loading') : historyStatus;
   const signal=orderBlockSignal(blockAnalysis,{
-    price:row.price, tradeMs:Date.parse(row.timestamp), feedStatus:historyStatus==='unavailable' && feedStatus!=='closed' ? 'stale' : feedStatus,
+    price:row.price, tradeMs:Date.parse(row.timestamp), feedStatus:signalHistoryStatus==='unavailable' && feedStatus!=='closed' ? 'stale' : feedStatus,
   });
   const chartRow={...row,history:combined};
   useEffect(() => {
@@ -279,17 +292,14 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
       <section role="dialog" aria-modal="true" aria-label={`${row.symbol} details`} className={`detail ${row.pct > 0 ? 'up' : 'down'}`} onClick={e => e.stopPropagation()}>
         <button className="close" onClick={onClose} aria-label="Close stock details">×</button>
         <p className="eyebrow">{isHfcl ? 'HFCL Limited (Himachal Futuristic Communications Limited)' : row.name || 'Stock overview'}</p>
-        <h1>{row.symbol}</h1>
         {isHfcl && <p className="stock-profile">Telecom infrastructure and networking technology company based in Gurugram, India.</p>}
-        {row.price == null
-          ? <p className="muted">NSE quote unavailable</p>
-          : <div className="detail-price">₹{money(row.price)} <span>{percent(row.pct)}</span></div>}
+        <OrderBlockSignal signal={signal} analysis={blockAnalysis} row={row} feedStatus={feedStatus}
+          historyStatus={signalHistoryStatus} formatPrice={money} formatTime={time} formatPercent={percent}
+          observed={useObservedCandles} />
         {row.priceSource === 'dailyClose'
           ? <p className="muted">Dhan daily close · {date(row.timestamp)}</p>
           : row.timestamp && <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>}
         {day&&combined.length<=1&&historyStatus&&historyStatus!=='updated'&&<p className="muted">{historyStatus==='loading'?'Loading chart…':'History unavailable · retrying'}</p>}
-        <OrderBlockSignal signal={signal} analysis={blockAnalysis} row={row} historyStatus={historyStatus}
-          formatPrice={money} formatTime={time} />
         <details className="detail-price-history">
           <summary>Price history</summary>
           <div className="detail-chart"><Chart row={chartRow} big /></div>
@@ -331,6 +341,8 @@ function App() {
   const [err, setErr] = useState('');
   const [sort, setSort] = useState('pct');
   const [selected, setSelected] = useState(null);
+  const {frame: rankingFrame, buy, sell, ready, failed: rankingFailed} = useOrderBlockRanking(API);
+  const openRanked = useCallback(row => setSelected({ ...row, orderBlockRank: true }), []);
   const [reduced, setReduced] = useState(false);
   const streamRef=useRef(null);
   const [transport,setTransport]=useState('connecting');
@@ -396,6 +408,8 @@ function App() {
       </div>
 
       <StockDirectory api={API} onSelect={setSelected} />
+      <OrderBlockRankings status={rankingFrame?.status} buy={buy} sell={sell} ready={ready}
+        failed={rankingFailed} formatPrice={money} onSelect={openRanked} />
 
       {(!data?.breadth?.Total && (err || response?.error || status==='waiting' || status==='closed')) && (
         <div className="notice" title={response?.error || err || response?.stream?.stage}>{status==='closed'?'Market closed · waiting for last session':err||response?.error?(response?.error?.startsWith('Nifty 500 setup failed')?'Nifty 500 setup unavailable · see backend status':'Market data unavailable'):'Connecting to market data…'}</div>
@@ -427,7 +441,9 @@ function App() {
         <AnalyticsSidebar rows={allRows} breadth={breadth} sectors={data?.sectors} benchmarks={data?.benchmarks} timestamp={data?.stockTimestamp || data?.timestamp} onSelect={setSelected} Chart={Chart} />
       </div>
 
-      {current && <Detail key={current.id} row={current} onClose={closeDetail} />}
+      {current && <Detail key={current.id} row={current} onClose={closeDetail}
+        useObservedCandles={selected.orderBlockRank}
+        rankedAnalysis={selected.orderBlockRank ? rankingFrame?.analyses.get(current.securityId) : undefined} />}
     </main>
   );
 }

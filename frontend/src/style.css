@@ -190,17 +190,18 @@
 .interactive-chart[data-price-tone="down"]{color:#ff527b}
 .interactive-chart[data-price-tone="flat"]{color:#57e3ff}
 .interactive-chart .chart-price-line{
-  filter:drop-shadow(0 0 4px currentColor);
-  animation:neon-price-draw .66s cubic-bezier(.2,.65,.28,1) both;
+  filter:drop-shadow(0 0 4px currentColor) drop-shadow(0 0 9px color-mix(in srgb,currentColor 44%,transparent));
+}
+.interactive-chart .chart-price-line,.interactive-chart .chart-price-area{
+  animation:neon-price-appear .25s ease-out both;
 }
 .interactive-chart .chart-price-halo{fill:currentColor;fill-opacity:.19}
 .interactive-chart .chart-price-dot{filter:drop-shadow(0 0 4px currentColor)}
-.interactive-chart .chart-price-area{animation:ob-candle-reveal .43s ease-out both}
 @keyframes ob-candle-reveal{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
 @keyframes ob-zone-reveal{from{opacity:0;transform:scaleX(.05)}to{opacity:1;transform:scaleX(1)}}
 @keyframes ob-price-pulse{from{opacity:.72;transform:scale(.85)}to{opacity:0;transform:scale(2.4)}}
 @keyframes ob-price-dashes{to{stroke-dashoffset:-14}}
-@keyframes neon-price-draw{from{stroke-dasharray:1;stroke-dashoffset:1}to{stroke-dasharray:1;stroke-dashoffset:0}}
+@keyframes neon-price-appear{from{opacity:.58}to{opacity:1}}
 @media(max-width:610px){
   .detail{padding:16px}
   .order-block{border-radius:16px}

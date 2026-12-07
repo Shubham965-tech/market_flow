@@ -94,7 +94,7 @@ export const Chart = React.memo(function Chart({ row, big = false }) {
       {big && (hi===lo?[.5]:[0,.5,1]).map(n => <g key={n}><line x1={l} x2={w-r} y1={top+n*(ht-bottom-top)} y2={top+n*(ht-bottom-top)} stroke="currentColor" strokeOpacity=".15" strokeDasharray="3 4"/><text x={l-5} y={top+n*(ht-bottom-top)+3} textAnchor="end" fill="#98a4b5" fontSize="9">{money(hi-n*(hi-lo))}</text></g>)}
       {points.length>1 && <>
         <path className="chart-price-area" d={area} fill={`url(#${fillId})`}/>
-        <path className="chart-price-line" pathLength={big ? 1 : undefined} d={curve} fill="none" stroke="currentColor"
+        <path className="chart-price-line" d={curve} fill="none" stroke="currentColor"
           strokeWidth={big?2.1:1.35} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"/>
       </>}
       {big && <circle className="chart-price-halo" cx={last.x} cy={last.y} r="6.5" />}
@@ -297,7 +297,7 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
           ? <p className="muted">Dhan daily close · {date(row.timestamp)}</p>
           : row.timestamp && <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>}
         {day&&combined.length<=1&&historyStatus&&historyStatus!=='updated'&&<p className="muted">{historyStatus==='loading'?'Loading chart…':'History unavailable · retrying'}</p>}
-        <details className="detail-price-history">
+        <details className="detail-price-history" open>
           <summary>Price history</summary>
           <div className="detail-chart"><Chart row={chartRow} big /></div>
         </details>

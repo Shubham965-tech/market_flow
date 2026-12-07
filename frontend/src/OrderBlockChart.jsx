@@ -9,9 +9,10 @@ const RIGHT = WIDTH - 10;
 const QUOTE_X = RIGHT - 31;
 
 export const OrderBlockChart = memo(function OrderBlockChart({
-  candles, block, symbol, price, dailyClose, liveQuote, formatPrice, formatTime,
+  candles, formingCandle, block, symbol, price, tradeAt, dailyClose, liveQuote, formatPrice, formatTime,
 }) {
-  const chart = useMemo(() => orderBlockChartData(candles, block, price), [candles, block, price]);
+  const chart = useMemo(() => orderBlockChartData(candles, block, price, formingCandle),
+    [candles, block, price, formingCandle]);
   if (!chart) return null;
 
   const { visible, support, resistance, liquidity, min, max } = chart;
@@ -54,9 +55,9 @@ export const OrderBlockChart = memo(function OrderBlockChart({
           const body = Math.max(1, y(Math.min(candle.open, candle.close)) - top);
           const direction = candle.close >= candle.open ? 'up' : 'down';
           return (
-            <g key={candle.ms} className={`ob-candle ob-candle--${direction}`}
+            <g key={candle.ms} className={`ob-candle ob-candle--${direction}${candle.forming ? ' ob-candle--forming' : ''}`}
               style={{ '--candle-delay': `${Math.min(index, 18) * 15}ms` }}>
-              <title>{formatTime(candle.t)} IST · O ₹{formatPrice(candle.open)} · H ₹{formatPrice(candle.high)} · L ₹{formatPrice(candle.low)} · C ₹{formatPrice(candle.close)}</title>
+              <title>{candle.forming ? 'Forming until ' : ''}{formatTime(candle.t)} IST · O ₹{formatPrice(candle.open)} · H ₹{formatPrice(candle.high)} · L ₹{formatPrice(candle.low)} · {candle.forming ? 'Last' : 'C'} ₹{formatPrice(candle.close)}</title>
               <line x1={center} x2={center} y1={y(candle.high)} y2={y(candle.low)} />
               <rect x={center - candleWidth / 2} y={top} width={candleWidth} height={body} />
             </g>
@@ -84,8 +85,8 @@ export const OrderBlockChart = memo(function OrderBlockChart({
           <circle className="ob-last-ring" cx={QUOTE_X} cy={priceY} r="8" />
           <circle className="ob-last-dot" cx={QUOTE_X} cy={priceY} r="4" />
         </g>
-        <text className="ob-time" x={LEFT} y={HEIGHT - 3}>{formatTime(visible[0].t)}</text>
-        <text className="ob-time" x={QUOTE_X} y={HEIGHT - 3} textAnchor="end">{formatTime(last.t)} IST</text>
+        <text className="ob-time" x={LEFT} y={HEIGHT - 3}>{formatTime(visible[0].forming ? visible[0].ms - MINUTE : visible[0].t)}</text>
+        <text className="ob-time" x={QUOTE_X} y={HEIGHT - 3} textAnchor="end">{formatTime(last.forming ? tradeAt : last.t)} IST</text>
       </svg>
       <figcaption>
         <dl className="ob-chart-legend">

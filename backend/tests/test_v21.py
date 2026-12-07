@@ -43,3 +43,19 @@ class RecoveryTest(unittest.TestCase):
         with patch('dhan_live.urlopen',side_effect=lambda *a,**k:response()),patch.object(self.live.stop,'wait',return_value=False) as wait:
             self.live.rest_quotes([self.key]);self.live.rest_quotes([self.key])
         self.assertGreater(wait.call_args.args[0],.9)
+
+    def test_forming_candle_tracks_live_trades_and_expires_at_minute_boundary(self):
+        with patch('dhan_live.time.time', return_value=self.now + 20):
+            for second, price in ((1, 18), (2, 18.5), (3, 17.9), (4, 18.3)):
+                self.live.ingest(self.key, {'price': price, 'tradeTime': int(self.now + second)})
+            candle = self.live.stock(*self.key)['formingCandle']
+            self.assertEqual(candle, {'t': '2026-12-04T12:06:00+05:30', 'open': 18,
+                                      'high': 18.5, 'low': 17.9, 'close': 18.3})
+        with patch('dhan_live.time.time', return_value=self.now + 61):
+            self.assertNotIn('formingCandle', self.live.stock(*self.key))
+            self.live.ingest(self.key, {'price': 18.7, 'tradeTime': int(self.now + 61)})
+            candle = self.live.stock(*self.key)['formingCandle']
+            self.assertEqual(candle['open'], 18.7)
+            self.assertEqual(candle['t'], '2026-12-04T12:07:00+05:30')
+            self.live.connections = 0
+            self.assertNotIn('formingCandle', self.live.stock(*self.key))

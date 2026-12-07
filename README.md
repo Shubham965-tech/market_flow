@@ -68,6 +68,8 @@ Open http://127.0.0.1:5173. The backend listens on 127.0.0.1:3000. `python check
 
 ## Order-block signals
 
+The chart shows a dashed forming candle from the WebSocket trades received so far this minute. Order-block levels and retest confirmation use completed Dhan candles.
+
 Open a stock from the movers grid or a scanner and look for **Order block** below the price chart. The panel shows **Buy**, **Sell**, or **Wait**, plus the zone and the closing price that invalidates it when a setup is available. The signal uses completed one-minute Dhan OHLC candles for that listing and IST trading date.
 
 - A bullish block uses the full range of the last down candle within the previous four minutes. It requires an up candle that closes above the prior five highs with a body at least 1.25 times the average candle range over the prior ten minutes. The bearish rule mirrors it.

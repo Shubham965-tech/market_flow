@@ -239,6 +239,7 @@ class Live:
         self.quick_books={};self.depth_sort='pct';self.depth_wake=threading.Event();self.master_isins=0;self.nse_full_packets=0
         self.universe_id=None;self.member_count=0;self.membership_info={};self.unmatched_symbols=[];self.cache_path=ROOT/'data_cache'/'dhan_nifty500_last_session.json';self.cached=None;self.cache_write_lock=threading.Lock();self.cache_error=None;self.bootstrap_status='Not requested';self.bootstrap_rows=0;self.cache_started=False;self.cached_rows={}
         self.constituents = []
+        self.forming_candles = {}
         self.quote_arrivals={};self.quote_checks={};self.quote_attempts={};self.focused={};self.recovery_wake=threading.Event();self.rest_lock=threading.Lock();self.rest_next=0;self.recovery_status='Not requested';self.recovery_updates=0;self.recovery_checks=0
         self.rest_books={};self.book_attempts={};self.book_resub_attempts={};self.book_recovery_checks=0;self.book_resubscriptions=0
         self.history_slots=threading.BoundedSemaphore(3);self.history_rate_lock=threading.Lock();self.history_next=0
@@ -588,6 +589,7 @@ class Live:
                     with self.lock:
                         self.connections-=1
                         for k in keys_set:
+                            self.forming_candles.pop(k, None)
                             if k[0]=='BSE_EQ' and k in self.books:self.books[k]['disconnected']=True
                             if k in self.quick_books:self.quick_books[k]['disconnected']=True
                 if ws:
@@ -614,11 +616,21 @@ class Live:
                 p=fields['price'];t=fields['tradeTime']
                 if not math.isfinite(p) or p<=0 or not t or t<q.get('tradeTime',0) or t>now+60:return
                 # Trade timestamp is per broker packet; record arrival separately.
-                day=datetime.fromtimestamp(t,IST).date()
+                traded = datetime.fromtimestamp(t, IST)
+                day = traded.date()
                 if self.day is None:self.day=day
                 elif day>self.day:
                     self.day=day;self.hist.clear();self.quotes={k:{'previousClose':v['previousClose'],'previousCloseSource':v.get('previousCloseSource','code6')} for k,v in self.quotes.items() if 'previousClose' in v and self.prev_close_days.get(k)==day};q=self.quotes.setdefault(key,{})
+                    self.forming_candles.clear()
                 if day!=self.day:return
+                if key[0] in ('NSE_EQ', 'BSE_EQ') and -2 <= now-t <= 60:
+                    minute = int(t) // 60
+                    candle = self.forming_candles.get(key)
+                    if candle and candle[0] == minute:
+                        _, opened, high, low, _ = candle
+                        self.forming_candles[key] = (minute, opened, max(high, p), min(low, p), p)
+                    elif session_open(traded):
+                        self.forming_candles[key] = (minute, p, p, p, p)
                 q.pop('priceSource', None)
                 if not q.get('previousClose') and self.cached:
                     cached_data=self.cached['data']
@@ -1024,4 +1036,10 @@ class Live:
                 if cached and (not q or not q.get('tradeTime') or cached.get('tradeTime',0)>q['tradeTime']):return cached
             if not q or not m or not q.get('price') or not q.get('tradeTime'):return None
             p=q['price'];prev=q.get('previousClose');vol=q.get('volume');atp=q.get('atp');value=vol*atp if vol is not None and atp and atp>0 else None
-            return {**m,**q,'pct':(p/prev-1)*100 if prev and prev>0 else None,'change':p-prev if prev and prev>0 else None,'value':value,'valueText':amount_text(value),'volumeText':amount_text(vol),'timestamp':datetime.fromtimestamp(q['tradeTime'],IST).isoformat(),'history':thin(list(self.hist[key]),120)}
+            row = {**m,**q,'pct':(p/prev-1)*100 if prev and prev>0 else None,'change':p-prev if prev and prev>0 else None,'value':value,'valueText':amount_text(value),'volumeText':amount_text(vol),'timestamp':datetime.fromtimestamp(q['tradeTime'],IST).isoformat(),'history':thin(list(self.hist[key]),120)}
+            candle = self.forming_candles.get(key)
+            if candle and candle[0] == int(time.time()) // 60 and self.connections:
+                minute, opened, high, low, close = candle
+                row['formingCandle'] = dict(t=datetime.fromtimestamp((minute+1)*60, IST).isoformat(),
+                                            open=opened, high=high, low=low, close=close)
+            return row

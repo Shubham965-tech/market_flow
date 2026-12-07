@@ -93,3 +93,19 @@ test('chart keeps the visible block origin and falls back to the last candle clo
   assert.equal(chart.price, 100);
   assert.equal(chart.liquidity, null);
 });
+
+test('the forming candle updates chart bounds without setting completed-candle levels', () => {
+  const analysis = findOrderBlocks(buy, day);
+  const forming = candle(12, 101, 110, 95, 102);
+  const completed = orderBlockChartData(analysis.candles, null, 102);
+  const chart = orderBlockChartData(analysis.candles, null, 102, forming);
+  assert.equal(chart.visible.at(-1).forming, true);
+  assert.equal(chart.max, 110);
+  assert.equal(chart.min, 95);
+  assert.equal(chart.resistance, completed.resistance);
+  assert.equal(chart.support, completed.support);
+  assert.equal(orderBlockChartData([], null, 102, forming).visible.length, 1);
+  const alreadyClosed = orderBlockChartData(analysis.candles, null, 102, retest);
+  assert.equal(alreadyClosed.visible.length, analysis.candles.length);
+  assert.equal(alreadyClosed.visible.at(-1).forming, undefined);
+});

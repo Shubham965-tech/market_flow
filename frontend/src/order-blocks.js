@@ -66,10 +66,13 @@ export function findOrderBlocks(history, day) {
   return { blocks, candles: bars, ready: run > BASELINE_BARS, latestMs: bars.at(-1)?.ms, latestIndex: bars.length-1 };
 }
 
-export function orderBlockChartData(candles, block, quote) {
-  if (!candles.length) return null;
+export function orderBlockChartData(candles, block, quote, forming) {
+  const completed = candles.at(-1);
+  const formingMs = Date.parse(forming?.t);
+  const current = formingMs > (completed?.ms ?? -Infinity) ? { ...forming, ms: formingMs, forming: true } : null;
+  const last = current ?? completed;
+  if (!last) return null;
 
-  const last = candles.at(-1);
   const origin = Date.parse(block?.originAt);
   const start = Math.min(last.ms - 35 * MINUTE, Number.isFinite(origin) ? origin - 2 * MINUTE : last.ms);
   const visible = candles.filter(candle => candle.ms >= start);
@@ -98,7 +101,12 @@ export function orderBlockChartData(candles, block, quote) {
   const liquidity = side === 'buy' && support != null && low < support ? low
     : side === 'sell' && resistance != null && high > resistance ? high : null;
 
-  return { visible, price, support, resistance, liquidity, min: Math.min(low, lower), max: Math.max(high, upper) };
+  return {
+    visible: current ? [...visible, current] : visible,
+    price, support, resistance, liquidity,
+    min: Math.min(low, lower, current?.low ?? price),
+    max: Math.max(high, upper, current?.high ?? price),
+  };
 }
 
 export function orderBlockSignal(analysis, { price, tradeMs, feedStatus, nowMs = Date.now() }) {

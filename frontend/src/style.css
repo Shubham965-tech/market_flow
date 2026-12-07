@@ -153,6 +153,7 @@
 .ob-candle--down{color:var(--neon-down)}
 .ob-candle line{stroke:currentColor;stroke-width:2}
 .ob-candle rect{fill:currentColor}
+.ob-candle--forming rect{fill-opacity:.40;stroke:currentColor;stroke-width:1.4;stroke-dasharray:3 2}
 .ob-annotation{
   font-size:14px;font-weight:650;fill:#bcd0e8;paint-order:stroke fill;stroke:var(--ob-background);
   stroke-width:4;stroke-linejoin:round;font-variant-numeric:tabular-nums;

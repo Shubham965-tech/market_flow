@@ -18,6 +18,8 @@ export function OrderBlockSignal({ signal, analysis, row, feedStatus, historySta
     ? `Retest confirmed at ${formatTime(signal.block.retestAt)} IST.`
     : descriptions[status === 'collecting' && historyStatus === 'unavailable' ? 'unavailable' : status];
   const priceTone = row.pct > 0 ? 'up' : row.pct < 0 ? 'down' : 'flat';
+  const formingCandle = feedStatus === 'connected' && Date.parse(row.formingCandle?.t) > (analysis.latestMs ?? -Infinity)
+    ? row.formingCandle : undefined;
   return (
     <section className={`order-block order-block--${action} order-block-zone--${block?.side ?? 'neutral'}`} aria-labelledby="order-block-title">
       <div className="order-block-heading">
@@ -32,8 +34,9 @@ export function OrderBlockSignal({ signal, analysis, row, feedStatus, historySta
         </div>
         <strong className="order-block-action" aria-live="polite">{action.toUpperCase()}</strong>
       </div>
-      <h2 id="order-block-title">Order block <small>1 min candles</small></h2>
-      <OrderBlockChart candles={analysis.candles} block={block} symbol={row.symbol} price={row.price}
+      <h2 id="order-block-title">Order block <small>1 min candles{formingCandle && ' · Current candle forming'}</small></h2>
+      <OrderBlockChart candles={analysis.candles} formingCandle={formingCandle} block={block}
+        symbol={row.symbol} price={row.price} tradeAt={row.timestamp}
         dailyClose={row.priceSource === 'dailyClose'} liveQuote={feedStatus === 'connected'}
         formatPrice={formatPrice} formatTime={formatTime} />
       <p>{text}</p>

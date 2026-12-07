@@ -63,7 +63,42 @@ export function findOrderBlocks(history, day) {
         confirmedAt: candle.t, confirmedIndex: i});
     }
   }
-  return { blocks, ready: run > BASELINE_BARS, latestMs: bars.at(-1)?.ms, latestIndex: bars.length-1 };
+  return { blocks, candles: bars, ready: run > BASELINE_BARS, latestMs: bars.at(-1)?.ms, latestIndex: bars.length-1 };
+}
+
+export function orderBlockChartData(candles, block, quote) {
+  if (!candles.length) return null;
+
+  const last = candles.at(-1);
+  const origin = Date.parse(block?.originAt);
+  const start = Math.min(last.ms - 35 * MINUTE, Number.isFinite(origin) ? origin - 2 * MINUTE : last.ms);
+  const visible = candles.filter(candle => candle.ms >= start);
+  const price = Number.isFinite(quote) && quote > 0 ? quote : last.close;
+  const high = Math.max(...visible.map(candle => candle.high));
+  const low = Math.min(...visible.map(candle => candle.low));
+  const upper = Math.max(price, block?.high ?? price);
+  const lower = Math.min(price, block?.low ?? price);
+  const swingHighs = [];
+  const swingLows = [];
+
+  for (let i = 2; i < visible.length - 2; i++) {
+    const window = visible.slice(i - 2, i + 3);
+    if (window[4].ms - window[0].ms !== 4 * MINUTE) continue;
+    const pivot = visible[i];
+    const neighbors = [window[0], window[1], window[3], window[4]];
+    if (neighbors.every(candle => candle.high < pivot.high)) swingHighs.push(pivot.high);
+    if (neighbors.every(candle => candle.low > pivot.low)) swingLows.push(pivot.low);
+  }
+
+  const above = swingHighs.filter(level => level > upper);
+  const below = swingLows.filter(level => level < lower);
+  const resistance = above.length ? Math.min(...above) : high > upper ? high : null;
+  const support = below.length ? Math.max(...below) : low < lower ? low : null;
+  const side = block?.side;
+  const liquidity = side === 'buy' && support != null && low < support ? low
+    : side === 'sell' && resistance != null && high > resistance ? high : null;
+
+  return { visible, price, support, resistance, liquidity, min: Math.min(low, lower), max: Math.max(high, upper) };
 }
 
 export function orderBlockSignal(analysis, { price, tradeMs, feedStatus, nowMs = Date.now() }) {

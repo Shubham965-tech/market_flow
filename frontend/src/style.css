@@ -100,7 +100,18 @@
 .chart-crosshair text{font-variant-numeric:tabular-nums}
 @media(max-width:610px){.minimal-toolbar{gap:5px}.minimal-toolbar .clock{width:104px;min-width:104px;max-width:104px;flex-basis:104px}.minimal-toolbar .clock b{font-size:12px}}
 
-.order-block{margin:12px 0;padding:12px;border:1px solid #36353c;border-radius:9px;background:#151517}
+.detail{width:min(760px,100%);overflow-y:auto}
+.order-block{
+  --ob-accent:#a3adbc;
+  --ob-zone-fill:#a3adbc22;
+  margin:12px 0;
+  padding:clamp(12px,2.2vw,19px);
+  border:1px solid #343d48;
+  border-radius:16px;
+  background:#10151c;
+}
+.order-block-zone--buy{--ob-accent:#22e29a;--ob-zone-fill:#22e29a25;border-color:#24694d}
+.order-block-zone--sell{--ob-accent:#ff778d;--ob-zone-fill:#ff778d25;border-color:#91485c}
 .order-block-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .order-block h2{margin:0;font-size:15px;color:#f3eff5}
 .order-block h2 small{margin-left:6px;font-size:11px;font-weight:500;color:#a3adbc}
@@ -108,9 +119,37 @@
 .order-block--buy .order-block-action{background:#18392e;color:#a1ebcb}
 .order-block--sell .order-block-action{background:#442632;color:#ffc2d4}
 .order-block p{margin:5px 0 0;color:#b8b3bf;font-size:12px}
-.order-block dl{display:flex;flex-wrap:wrap;gap:8px 22px;margin:8px 0 0}
+.order-block-invalidation{margin:8px 0 0}
 .order-block dt{font-size:11px;color:#a3adbc}
 .order-block dd{margin:2px 0 0;color:#f3eff5;font-size:12px;font-variant-numeric:tabular-nums}
+.order-block-chart{margin:12px 0;color:#abb8cb}
+.order-block-chart svg{display:block;width:100%;height:auto}
+.ob-guide{stroke:#637288;stroke-width:1.5;stroke-dasharray:5 7}
+.ob-guide--liquidity{stroke:#ffb13f;stroke-width:2}
+.ob-zone{fill:var(--ob-zone-fill);stroke:var(--ob-accent);stroke-opacity:.72;stroke-width:1.5}
+.ob-candle--up{color:#20dc93}
+.ob-candle--down{color:#7d8da6}
+.ob-candle line{stroke:currentColor;stroke-width:2}
+.ob-candle rect{fill:currentColor}
+.ob-last-line{stroke:var(--ob-accent);stroke-width:1.8;stroke-dasharray:3 4}
+.ob-last-ring{fill:var(--ob-zone-fill);stroke:var(--ob-accent);stroke-opacity:.45;stroke-width:1.5}
+.ob-last-dot{fill:var(--ob-accent)}
+.ob-time{fill:#a3adbc;font-size:15px;font-variant-numeric:tabular-nums}
+.ob-chart-legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin:9px 0 0}
+.ob-chart-key{display:grid;grid-template-columns:14px auto;column-gap:6px;align-items:center}
+.ob-chart-key::before{content:"";border-top:2px dashed #8190a5}
+.ob-chart-key--zone::before{height:8px;border:1px solid var(--ob-accent);background:var(--ob-zone-fill)}
+.ob-chart-key--zone dt{color:var(--ob-accent)}
+.ob-chart-key--liquidity::before{border-color:#ffb13f}
+.ob-chart-key--liquidity dt{color:#ffb13f}
+.ob-chart-key--price::before{width:7px;height:7px;margin-left:3px;border:0;border-radius:50%;background:var(--ob-accent)}
+.ob-chart-key dd{grid-column:2;font-weight:600}
+.detail-price-history{margin:12px 0;color:#c8c2d2;font-size:12px}
+.detail-price-history summary{width:fit-content;cursor:pointer}
+@media(max-width:610px){
+  .detail{padding:16px}
+  .ob-chart-legend{gap:7px 12px}
+}
 
 .company-info {
   margin: 12px 0;

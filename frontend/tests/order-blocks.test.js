@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {findOrderBlocks, orderBlockSignal} from '../src/order-blocks.js';
+import {findOrderBlocks, orderBlockChartData, orderBlockSignal} from '../src/order-blocks.js';
 
 const day = '2026-12-04';
 function candle(i, open, high, low, close) {
@@ -53,4 +53,43 @@ test('a pending latest candle suppresses an earlier signal after the publication
   assert.equal(analyze(buy, 100.8, { tradeMs, nowMs:retestMs+63_000 }).status, 'delayed');
   const latest = candle(12, 100.8, 101, 100.6, 100.9);
   assert.equal(analyze([...buy, latest], 100.8, { tradeMs, nowMs:retestMs+63_000 }).action, 'buy');
+});
+
+test('chart levels use observed swing prices and completed candles on either side of a block', () => {
+  const bars = [
+    candle(0, 100, 102, 98, 100),
+    candle(1, 100, 103, 97, 100),
+    candle(2, 100, 107, 94, 100),
+    candle(3, 100, 103, 98, 100),
+    candle(4, 100, 102, 98, 100),
+    candle(5, 100, 105, 97, 100),
+    candle(6, 100, 102, 98, 100),
+    candle(7, 100, 101, 98, 100),
+    candle(8, 100, 102, 99, 101),
+  ];
+  const block = { side: 'buy', low: 99, high: 100, originAt: bars[8].t };
+  const analysis = findOrderBlocks([...bars, { ...bars[8], kind: 'tick' }], day);
+  const chart = orderBlockChartData(analysis.candles, block, 101);
+  assert.equal(chart.visible.length, bars.length);
+  assert.equal(chart.resistance, 105);
+  assert.equal(chart.support, 97);
+  assert.equal(chart.liquidity, 94);
+
+  const bearish = findOrderBlocks(bars.map(mirror), day);
+  const reflected = orderBlockChartData(bearish.candles, { ...block, side:'sell', low:100, high:101 }, 99);
+  assert.equal(reflected.support, 95);
+  assert.equal(reflected.resistance, 103);
+  assert.equal(reflected.liquidity, 106);
+});
+
+test('chart keeps the visible block origin and falls back to the last candle close', () => {
+  const start = Date.parse(`${day}T09:16:00+05:30`);
+  const seed = candle(0, 100, 101, 99, 100);
+  const candles = Array.from({length:60}, (_, i) => ({ ...seed, ms:start + i * 60_000 }));
+  const block = { side:'buy', low:99, high:100, originAt:new Date(candles[5].ms).toISOString() };
+  assert.equal(orderBlockChartData([], block), null);
+  const chart = orderBlockChartData(candles, block, undefined);
+  assert.equal(chart.visible[0].ms, candles[3].ms);
+  assert.equal(chart.price, 100);
+  assert.equal(chart.liquidity, null);
 });

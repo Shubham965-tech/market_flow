@@ -284,12 +284,16 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
         {row.price == null
           ? <p className="muted">NSE quote unavailable</p>
           : <div className="detail-price">₹{money(row.price)} <span>{percent(row.pct)}</span></div>}
-        <div className="detail-chart"><Chart row={chartRow} big /></div>
         {row.priceSource === 'dailyClose'
           ? <p className="muted">Dhan daily close · {date(row.timestamp)}</p>
           : row.timestamp && <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>}
         {day&&combined.length<=1&&historyStatus&&historyStatus!=='updated'&&<p className="muted">{historyStatus==='loading'?'Loading chart…':'History unavailable · retrying'}</p>}
-        <OrderBlockSignal signal={signal} historyStatus={historyStatus} formatPrice={money} formatTime={time} />
+        <OrderBlockSignal signal={signal} analysis={blockAnalysis} row={row} historyStatus={historyStatus}
+          formatPrice={money} formatTime={time} />
+        <details className="detail-price-history">
+          <summary>Price history</summary>
+          <div className="detail-chart"><Chart row={chartRow} big /></div>
+        </details>
         <div className="detail-grid">
           {[
             ['Previous close', `₹${money(row.previousClose)}`],

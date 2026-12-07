@@ -18,3 +18,18 @@ test('market patches preserve unchanged identities and handle mover reordering a
   assert.equal(applyMarketFrame(updated,{type:'delta',data:{}}).data,updated.data);
   assert.throws(() => applyMarketFrame(null,{type:'delta',data:{}}));
 });
+test('field patches update price and history on rows that move between groups', () => {
+  const first = { t: 'first', price: 100 };
+  const old = { id: 'A', symbol: 'ABC', price: 105, volume: 200, history: [first, { t: 'last', price: 105 }] };
+  const before = { data: { advances: [old], declines: [] } };
+  const change = { type: 'delta', data: {
+    advances: [], declines: ['A'], rowPatches: [
+      { id: 'A', fields: { price: 99 }, removed: ['volume'], historyTail: [1, [{ t: 'last', price: 99 }]] },
+    ],
+  } };
+  const next = applyMarketFrame(before, change);
+  assert.deepEqual(next.data.advances, []);
+  assert.deepEqual(next.data.declines, [{ id: 'A', symbol: 'ABC', price: 99, history: [first, { t: 'last', price: 99 }] }]);
+  assert.strictEqual(next.data.declines[0].history[0], first);
+  assert.equal(before.data.advances[0].price, 105);
+});

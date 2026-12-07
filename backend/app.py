@@ -199,7 +199,29 @@ def encode_json(body):
     return json.dumps(body, separators=(',', ':'), allow_nan=False)
 
 
-def encode_market_delta(body, previous):
+def market_row_patch(row, old_row):
+    """Send changed fields and only the changed tail of the sparkline."""
+    changes = {key: value for key, value in row.items() if key not in old_row or old_row[key] != value}
+    removed = [key for key in old_row if key not in row]
+    patch = {'id': row['id']}
+    history = changes.get('history')
+    old_history = old_row.get('history')
+    if isinstance(history, list) and isinstance(old_history, list):
+        prefix = 0
+        for old_point, point in zip(old_history, history):
+            if old_point != point:
+                break
+            prefix += 1
+        patch['historyTail'] = [prefix, history[prefix:]]
+        changes.pop('history')
+    if changes:
+        patch['fields'] = changes
+    if removed:
+        patch['removed'] = removed
+    return patch
+
+
+def encode_market_delta(body, previous, *, compact=False):
     data = body['data']
     old = previous['data'] if previous else None
     if not old or not data or previous['cached'] != body['cached']:
@@ -210,6 +232,7 @@ def encode_market_delta(body, previous):
         patch = {k:v for k,v in data.items() if k not in groups and old.get(k) != v}
         old_rows = {r['id']:r for group in groups for r in old[group]}
         rows = []
+        row_patches = []
         for group in groups:
             ids = [r['id'] for r in data[group]]
             if ids != [r['id'] for r in old[group]]:
@@ -218,16 +241,21 @@ def encode_market_delta(body, previous):
                 old_row = old_rows.get(row['id'])
                 if row == old_row:
                     continue
+                if compact and old_row is not None:
+                    row_patches.append(market_row_patch(row, old_row))
+                    continue
                 if old_row and row.get('history') == old_row.get('history'):
                     row = {k:v for k,v in row.items() if k != 'history'}
                 rows.append(row)
         if rows:
             patch['rows'] = rows
+        if row_patches:
+            patch['rowPatches'] = row_patches
     return encode_json({**body, 'type': 'delta', 'data': patch})
 
 
 @app.websocket('/ws/market')
-async def market_stream(ws: WebSocket, delta: bool = False):
+async def market_stream(ws: WebSocket, delta: bool = False, compact: bool = False):
     if not await authorized(ws):
         return
 
@@ -241,7 +269,7 @@ async def market_stream(ws: WebSocket, delta: bool = False):
 
     def encode(body, previous):
         if delta:
-            return encode_market_delta(body, previous)
+            return encode_market_delta(body, previous, compact=compact)
         return encode_json({**body, 'stream': live.status()})
 
     pulse = getattr(ws.app.state, 'market_pulse', None)

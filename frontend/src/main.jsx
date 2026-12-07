@@ -115,7 +115,7 @@ export const Chart = React.memo(function Chart({ row, big = false }) {
   && prev.row?.history === next.row?.history
   && (!next.big || Math.sign(prev.row?.pct || 0) === Math.sign(next.row?.pct || 0)));
 
-function Flow({ active, positive, negative, reduced }) {
+const Flow = React.memo(function Flow({ active, positive, negative, reduced }) {
   const topPaths = useMemo(() => Array.from({ length: 88 }, (_, j) => {
     const target = 48 + j * 2.95;
     const y = 300 + Math.sin(j * 9.5) * 5;
@@ -183,7 +183,7 @@ function Flow({ active, positive, negative, reduced }) {
       <div className="flow-caption">MARKET FLOW</div>
     </div>
   );
-}
+});
 
 function StatusDot({ status }) {
   const cls = status === 'connected' ? 'connected' : status === 'closed' ? 'closed' : status === 'sample' ? 'sample' : status === 'partial' ? 'partial' : 'offline';
@@ -191,6 +191,9 @@ function StatusDot({ status }) {
 }
 
 const Card = React.memo(function Card({ row, i, side, onClick }) {
+  const quoteTime = row?.timestamp && (row.priceSource === 'dailyClose'
+    ? `Dhan daily close ${date(row.timestamp)}`
+    : `Dhan last trade ${time(row.timestamp)} IST`);
   return (
     <div className="stock-wrap">
       <button
@@ -198,7 +201,7 @@ const Card = React.memo(function Card({ row, i, side, onClick }) {
         className={`stock ${side}`}
         onClick={() => row && onClick(row)}
         disabled={!row}
-        title={row ? `${row.symbol} · ₹${money(row.price)}` : 'Awaiting market data'}
+        title={row ? `${row.symbol} · ₹${money(row.price)}${quoteTime ? ` · ${quoteTime}` : ''}` : 'Awaiting market data'}
       >
         <div className="stock-top"><strong>{row?.symbol || '—'}</strong><span>{String(i + 1).padStart(2, '0')}</span></div>
         <div className="stock-mid"><b>{percent(row?.pct)}</b><Chart row={row} /></div>
@@ -341,7 +344,7 @@ function App() {
   const closeDetail=useCallback(()=>setSelected(null),[]);
   useEffect(()=>{
     let previous=null;
-    const stream=connectStream(API,'/ws/market?delta=1',frame=>{
+    const stream=connectStream(API,'/ws/market?delta=1&compact=1',frame=>{
       previous=applyMarketFrame(previous,frame);
       setResponse(previous);
       setErr('');

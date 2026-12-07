@@ -58,6 +58,24 @@ class StreamTest(unittest.TestCase):
                 w.send_text('refresh')
                 self.assertEqual(w.receive_json()['type'], 'snapshot')
 
+    def test_field_patches_send_only_changed_price_data_and_history_tail(self):
+        self.seed()
+        with patch.object(self.live, 'start'), TestClient(server.app) as client:
+            with client.websocket_connect('/ws/market?delta=1&compact=1') as ws:
+                initial = ws.receive_json()['data']['advances'][0]
+                self.live.ingest(('NSE_EQ', 1333), {
+                    'price': 101.5, 'tradeTime': initial['tradeTime'], 'volume': 50100, 'atp': 100,
+                })
+                self.live.publish()
+                patch_data = ws.receive_json()['data']
+                self.assertNotIn('rows', patch_data)
+                quote = patch_data['rowPatches'][0]
+                self.assertEqual(quote['id'], initial['id'])
+                self.assertEqual(quote['fields']['price'], 101.5)
+                self.assertNotIn('symbol', quote['fields'])
+                self.assertNotIn('history', quote['fields'])
+                self.assertEqual(quote['historyTail'][1][-1]['price'], 101.5)
+
     def test_subscription_and_errors(self):
         class WS:
             def __init__(self):self.messages=[]

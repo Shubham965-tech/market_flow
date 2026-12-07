@@ -68,10 +68,6 @@ Open http://127.0.0.1:5173. The backend listens on 127.0.0.1:3000. `python check
 
 ## Order-block signals
 
-**Order-block rankings** scans the subscribed Nifty 500 universe using completed one-minute candles built from live NSE trades. The Buy and Sell lists rank confirmed retests first, then distance to the entry edge relative to the zone width, then displacement strength. Pending setups near their zone are marked **Wait · Retest**. Open a ranked stock to inspect the same observed candles.
-
-The scanner needs 11 consecutive completed candles and a recent quote per stock. It skips the first partial minute after startup or a reconnect and leaves gaps where no trade was observed. The scanner does not request historical candles for every stock. A stock opened directly from the movers or directory still uses the Dhan historical candles for its detail chart.
-
 Open a stock from the movers grid or a scanner and look for **Order block** below the price chart. The panel shows **Buy**, **Sell**, or **Wait**, plus the zone and the closing price that invalidates it when a setup is available. The signal uses completed one-minute Dhan OHLC candles for that listing and IST trading date.
 
 - A bullish block uses the full range of the last down candle within the previous four minutes. It requires an up candle that closes above the prior five highs with a body at least 1.25 times the average candle range over the prior ten minutes. The bearish rule mirrors it.

@@ -7,7 +7,6 @@ import { connectStream } from './stream.js';
 import { applyMarketFrame } from './market-state.js';
 import { expectedCandleClose, findOrderBlocks, orderBlockSignal } from './order-blocks.js';
 import { OrderBlockSignal } from './OrderBlockSignal.jsx';
-import { OrderBlockRankings, useOrderBlockRanking } from './OrderBlockRankings.jsx';
 import { CompanyInfo } from './CompanyInfo.jsx';
 import { StockDirectory } from './StockDirectory.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
@@ -218,7 +217,7 @@ const Group = React.memo(function Group({ side, rows, onClick, sort }) {
   );
 });
 
-const Detail = React.memo(function Detail({ row: initialRow, onClose, useObservedCandles, rankedAnalysis }) {
+const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
   const [detail,setDetail]=useState(null);
   const [detailConnection,setDetailConnection]=useState('connecting');
   useEffect(()=>{
@@ -271,13 +270,9 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose, useObserve
     return ()=>{controller.abort();clearTimeout(timer);};
   },[row.securityId,row.exchangeSegment,day]);
   const combined=useMemo(()=>mergeSessionHistory(backfill,row.history,day),[row.history,backfill,day]);
-  const blockAnalysis=useMemo(
-    () => useObservedCandles ? rankedAnalysis ?? findOrderBlocks([], day) : findOrderBlocks(backfill || [], day),
-    [backfill, day, rankedAnalysis, useObservedCandles],
-  );
-  const signalHistoryStatus = useObservedCandles ? (rankedAnalysis ? 'updated' : 'loading') : historyStatus;
+  const blockAnalysis=useMemo(()=>findOrderBlocks(backfill||[],day),[backfill,day]);
   const signal=orderBlockSignal(blockAnalysis,{
-    price:row.price, tradeMs:Date.parse(row.timestamp), feedStatus:signalHistoryStatus==='unavailable' && feedStatus!=='closed' ? 'stale' : feedStatus,
+    price:row.price, tradeMs:Date.parse(row.timestamp), feedStatus:historyStatus==='unavailable' && feedStatus!=='closed' ? 'stale' : feedStatus,
   });
   const chartRow={...row,history:combined};
   useEffect(() => {
@@ -294,8 +289,7 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose, useObserve
         <p className="eyebrow">{isHfcl ? 'HFCL Limited (Himachal Futuristic Communications Limited)' : row.name || 'Stock overview'}</p>
         {isHfcl && <p className="stock-profile">Telecom infrastructure and networking technology company based in Gurugram, India.</p>}
         <OrderBlockSignal signal={signal} analysis={blockAnalysis} row={row} feedStatus={feedStatus}
-          historyStatus={signalHistoryStatus} formatPrice={money} formatTime={time} formatPercent={percent}
-          observed={useObservedCandles} />
+          historyStatus={historyStatus} formatPrice={money} formatTime={time} formatPercent={percent} />
         {row.priceSource === 'dailyClose'
           ? <p className="muted">Dhan daily close · {date(row.timestamp)}</p>
           : row.timestamp && <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>}
@@ -341,8 +335,6 @@ function App() {
   const [err, setErr] = useState('');
   const [sort, setSort] = useState('pct');
   const [selected, setSelected] = useState(null);
-  const {frame: rankingFrame, buy, sell, ready, failed: rankingFailed} = useOrderBlockRanking(API);
-  const openRanked = useCallback(row => setSelected({ ...row, orderBlockRank: true }), []);
   const [reduced, setReduced] = useState(false);
   const streamRef=useRef(null);
   const [transport,setTransport]=useState('connecting');
@@ -408,8 +400,6 @@ function App() {
       </div>
 
       <StockDirectory api={API} onSelect={setSelected} />
-      <OrderBlockRankings status={rankingFrame?.status} buy={buy} sell={sell} ready={ready}
-        failed={rankingFailed} formatPrice={money} onSelect={openRanked} />
 
       {(!data?.breadth?.Total && (err || response?.error || status==='waiting' || status==='closed')) && (
         <div className="notice" title={response?.error || err || response?.stream?.stage}>{status==='closed'?'Market closed · waiting for last session':err||response?.error?(response?.error?.startsWith('Nifty 500 setup failed')?'Nifty 500 setup unavailable · see backend status':'Market data unavailable'):'Connecting to market data…'}</div>
@@ -441,9 +431,7 @@ function App() {
         <AnalyticsSidebar rows={allRows} breadth={breadth} sectors={data?.sectors} benchmarks={data?.benchmarks} timestamp={data?.stockTimestamp || data?.timestamp} onSelect={setSelected} Chart={Chart} />
       </div>
 
-      {current && <Detail key={current.id} row={current} onClose={closeDetail}
-        useObservedCandles={selected.orderBlockRank}
-        rankedAnalysis={selected.orderBlockRank ? rankingFrame?.analyses.get(current.securityId) : undefined} />}
+      {current && <Detail key={current.id} row={current} onClose={closeDetail} />}
     </main>
   );
 }

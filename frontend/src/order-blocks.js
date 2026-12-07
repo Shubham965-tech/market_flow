@@ -60,7 +60,7 @@ export function findOrderBlocks(history, day) {
     // A later leg from the same origin keeps the original retest and expiry.
     if (!blocks.some(block => block.side === side && block.originAt === origin.t)) {
       blocks.push({side, low: origin.low, high: origin.high, originAt: origin.t,
-        confirmedAt: candle.t, confirmedIndex: i, strength: Math.abs(body) / averageRange});
+        confirmedAt: candle.t, confirmedIndex: i});
     }
   }
   return { blocks, candles: bars, ready: run > BASELINE_BARS, latestMs: bars.at(-1)?.ms, latestIndex: bars.length-1 };

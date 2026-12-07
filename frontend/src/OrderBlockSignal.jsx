@@ -11,7 +11,7 @@ const descriptions = {
   none: 'No confirmed setup near the latest price.',
 };
 
-export function OrderBlockSignal({ signal, analysis, row, feedStatus, historyStatus, formatPrice, formatTime, formatPercent, observed }) {
+export function OrderBlockSignal({ signal, analysis, row, feedStatus, historyStatus, formatPrice, formatTime, formatPercent }) {
   const { action, status } = signal;
   const block = signal.block || (status !== 'conflict' ? analysis.blocks.at(-1) : undefined);
   const text = status === 'confirmed'
@@ -32,7 +32,7 @@ export function OrderBlockSignal({ signal, analysis, row, feedStatus, historySta
         </div>
         <strong className="order-block-action" aria-live="polite">{action.toUpperCase()}</strong>
       </div>
-      <h2 id="order-block-title">Order block <small>{observed ? 'Live 1 min candles' : '1 min candles'}</small></h2>
+      <h2 id="order-block-title">Order block <small>1 min candles</small></h2>
       <OrderBlockChart candles={analysis.candles} block={block} symbol={row.symbol} price={row.price}
         dailyClose={row.priceSource === 'dailyClose'} liveQuote={feedStatus === 'connected'}
         formatPrice={formatPrice} formatTime={formatTime} />

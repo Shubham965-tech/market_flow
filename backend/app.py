@@ -116,25 +116,6 @@ def constituents():
     return {'stocks': directory}
 
 
-@app.get('/api/order-block-ranking')
-def order_block_ranking(generation: str = '', after: int = 0):
-    now = datetime.now(IST)
-    with live.lock:
-        feed = live.order_blocks
-        changed = generation != feed.generation or not 0 <= after <= feed.cursor
-        state = 'closed' if not session_open(now) else 'open' if live.connections else 'waiting'
-        result = dict(generation=feed.generation, cursor=feed.cursor, status=state,
-                      day=now.date().isoformat(), now=now.timestamp(),
-                      constituentCount=len(live.constituents))
-        if changed:
-            result['instruments'] = [row for row in live.constituents if row.get('securityId')]
-        if state == 'open':
-            result['candles'], result['quotes'] = feed.updates(0 if changed else after, result['now'])
-        else:
-            result['candles'], result['quotes'] = [], []
-    return result
-
-
 @app.get('/api/history')
 def history(segment: str, id: int, day: str):
     return live.candles(segment, id, day)

@@ -31,7 +31,7 @@ class V17Tests(unittest.TestCase):
         l.books[k]['disconnected']=True;self.assertEqual(l.request_depth(1333)['levels'],5)
         l.quick_books[k]['disconnected']=True;self.assertEqual(l.request_depth(1333)['status'],'delayed')
     def test_warm_uses_sort(self):
-        l=Live();l.data={'advances':[dict(exchangeSegment='NSE_EQ',securityId=i,volume=i) for i in range(1,30)],'declines':[]};l.depth_sort='volume';targets=l.depth_targets(True)
+        l=Live();l.depth_prewarm_per_side=18;l.data={'advances':[dict(exchangeSegment='NSE_EQ',securityId=i,volume=i) for i in range(1,30)],'declines':[]};l.depth_sort='volume';targets=l.depth_targets(True)
         self.assertIn(('NSE_EQ',29),targets);self.assertNotIn(('NSE_EQ',1),targets)
     @patch('app.session_open',return_value=True)
     @patch('dhan_live.session_open',return_value=True)

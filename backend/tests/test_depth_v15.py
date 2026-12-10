@@ -38,6 +38,9 @@ class DepthTests(unittest.TestCase):
     def test_selection_priority_and_limit(self):
         rows=lambda start:[dict(exchangeSegment='NSE_EQ',securityId=i) for i in range(start,start+22)]
         self.live.data={'advances':rows(1),'declines':rows(100)}
+        self.live.depth_prewarm_per_side=0
+        self.assertEqual(self.live.depth_targets(True),set())
+        self.live.depth_prewarm_per_side=18
         warm=self.live.depth_targets(True);self.assertEqual(len(warm),36);self.assertIn(('NSE_EQ',1),warm)
         self.live.wanted={('NSE_EQ',i):time.monotonic() for i in range(200,230)}
         targets=self.live.depth_targets();self.assertEqual(len(targets),50);self.assertTrue(set(self.live.wanted)<=targets)

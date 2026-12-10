@@ -249,6 +249,9 @@ class Live:
         self.company_info_pending = {}
         self.publish_wake = threading.Event()
         self.publish_interval = broadcast_interval()
+        self.nse_feed_mode = 'full' if os.getenv('DHAN_NSE_FEED_MODE', '').strip().lower() == 'full' else 'quote'
+        self.depth_prewarm_per_side = max(0, min(18, int(os.getenv('DHAN_DEPTH_PREWARM_PER_SIDE', '0'))))
+        self.latest_equity_trade = 0
         self.on_publish = None
         self.stock_listeners = defaultdict(set)
         self.analytics_cache = {}
@@ -549,7 +552,7 @@ class Live:
             ws=None; connected=False
             try:
                 ws=self.connect()
-                subscribe(ws,[k for k in keys if k[0]=='NSE_EQ'],21 if os.getenv('DHAN_NSE_QUICK_BOOK','1')!='0' else 17)
+                subscribe(ws,[k for k in keys if k[0]=='NSE_EQ'],21 if self.nse_feed_mode == 'full' else 17)
                 subscribe(ws,[k for k in keys if k[0]=='BSE_EQ'],21)
                 subscribe(ws,[k for k in keys if k[0]=='IDX_I'],15)
                 with self.lock:
@@ -609,8 +612,13 @@ class Live:
                 p=fields['price'];t=fields['tradeTime']
                 previous_trade = q.get('tradeTime', 0)
                 volume = fields.get('volume')
-                if not math.isfinite(p) or p<=0 or not t or t<previous_trade or t>now+60:return
-                # Full packets report cumulative session volume. A lower value in the
+                if not math.isfinite(p) or p<=0 or not t or t>now+60:return
+                if key[0] in ('NSE_EQ', 'BSE_EQ'):
+                    # Measure the socket even when REST has already supplied a newer price.
+                    self.last_stock_received = now
+                    self.latest_equity_trade = max(t, self.latest_equity_trade)
+                if t<previous_trade:return
+                # Quote and Full packets report cumulative session volume. A lower value in the
                 # same exchange second is older, including after REST recovery.
                 if t == previous_trade and volume is not None and volume < (q.get('volume') or 0):return
                 # Trade timestamp is per broker packet; record arrival separately.
@@ -650,7 +658,7 @@ class Live:
                 self.quote_arrivals[key]=now
                 self.received+=1;self.last_received=now;self.stage='Receiving Dhan market packets'
                 if key[0]=='IDX_I':self.index_packets+=1;self.last_index_received=now
-                else:self.stock_packets+=1;self.last_stock_received=now
+                else:self.stock_packets+=1
                 if new_trade:
                     lag=now-t
                     if key[0] != 'IDX_I' and 0<=lag<86400:self.lags.append(lag*1000)
@@ -677,14 +685,18 @@ class Live:
             if revision == self.last_published_packets:
                 continue
             start = time.monotonic()
-            next_run = start + self.publish_interval
             try:
                 self.publish()
                 self.last_published_packets = revision
-                self.publish_ms = round((time.monotonic()-start)*1000, 1)
             except Exception as e:
                 with self.lock:
                     self.error = 'Analytics failed: ' + type(e).__name__
+            finally:
+                finished = time.monotonic()
+                spent = finished - start
+                self.publish_ms = round(spent * 1000, 1)
+                # On a slow host, continuous ranking can starve packet ingestion.
+                next_run = max(start + self.publish_interval, finished + 2 * spent)
     def publish(self):
         with self.lock:
             quotes={k:v.copy() for k,v in self.quotes.items()}
@@ -762,25 +774,25 @@ class Live:
         notify = self.on_publish
         if notify:
             notify()
+    def equity_trade_age_ms(self, now):
+        return max(0, round((now - self.latest_equity_trade) * 1000)) if self.latest_equity_trade else None
+
     def status(self):
         with self.lock:
-            l=sorted(self.lags);return dict(universe='NIFTY 500',constituentCount=self.member_count,matchedConstituents=sum(k[0]=='NSE_EQ' for k in self.master),unmatchedSymbols=self.unmatched_symbols,membership=self.membership_info,stage=self.stage,masterInstruments=len(self.master),masterWithISIN=self.master_isins,nseFullPackets=self.nse_full_packets,cachedQuickNseBooks=len(self.quick_books),previousClosePackets=self.previous_close_packets,packetCodes=dict(self.packet_codes),invalidFrames=self.invalid_frames,quoteCloseCandidates=self.quote_close_candidates,quoteCloseUsed=self.quote_close_used,stockCloseSources=dict((src,sum(q.get('previousCloseSource')==src for k,q in self.quotes.items() if k[0]!='IDX_I')) for src in ('code6','intradayQuoteClose','restNetChange')),exampleQuotes=list(islice((dict(symbol=self.master.get(k,{}).get('symbol'),price=q.get('price'),previousClose=q.get('previousClose'),quoteClose=q.get('quoteClose'),source=q.get('previousCloseSource')) for k,q in self.quotes.items() if k[0]!='IDX_I' and q.get('price')),5)),stocksWithPreviousClose=sum('previousClose' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),connectedSockets=self.connections,subscribed=getattr(self,'subscribed',0),instrumentsWithQuotes=sum('price' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),rankableStocks=(self.data or {}).get('breadth',{}).get('Total',0),expectedSockets=self.expected_sockets,stockPackets=self.stock_packets,indexPackets=self.index_packets,lastStockPacketAgeMs=round((time.time()-self.last_stock_received)*1000) if self.last_stock_received else None,socketErrors=dict(self.socket_errors),matchedIndices=sorted(m['symbol'] for k,m in self.master.items() if k[0]=='IDX_I'),quotePackets=self.received,lastPacketAgeMs=round((time.time()-self.last_received)*1000) if self.last_received else None,medianTradeAgeMs=round(statistics.median(l)) if l else None,p95TradeAgeMs=round(l[min(len(l)-1,int(.95*len(l)))]) if l else None,error=self.error,depthStatus=self.depth_status,depthConnected=self.depth_connected,depthSubscriptions=len(self.depth_active),depthPrewarmed=len(self.prewarm),depthPackets=self.depth_packets,bseFullPackets=self.full_depth_packets,cachedNseBooks=sum(k[0]=='NSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),cachedBseBooks=sum(k[0]=='BSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),marketOpen=session_open(),lastRankingMs=self.publish_ms,cacheTimestamp=(self.cached or {}).get('data',{}).get('stockTimestamp'),cacheError=self.cache_error,bootstrapStatus=self.bootstrap_status,bootstrapRows=self.bootstrap_rows,recoveryStatus=self.recovery_status,recoveryChecks=self.recovery_checks,recoveryUpdates=self.recovery_updates,bookRecoveryChecks=self.book_recovery_checks,cachedRestBooks=len(self.rest_books),bookResubscriptions=self.book_resubscriptions)
+            l=sorted(self.lags);return dict(nseFeedMode=self.nse_feed_mode,latestEquityTradeAgeMs=self.equity_trade_age_ms(time.time()),universe='NIFTY 500',constituentCount=self.member_count,matchedConstituents=sum(k[0]=='NSE_EQ' for k in self.master),unmatchedSymbols=self.unmatched_symbols,membership=self.membership_info,stage=self.stage,masterInstruments=len(self.master),masterWithISIN=self.master_isins,nseFullPackets=self.nse_full_packets,cachedQuickNseBooks=len(self.quick_books),previousClosePackets=self.previous_close_packets,packetCodes=dict(self.packet_codes),invalidFrames=self.invalid_frames,quoteCloseCandidates=self.quote_close_candidates,quoteCloseUsed=self.quote_close_used,stockCloseSources=dict((src,sum(q.get('previousCloseSource')==src for k,q in self.quotes.items() if k[0]!='IDX_I')) for src in ('code6','intradayQuoteClose','restNetChange')),exampleQuotes=list(islice((dict(symbol=self.master.get(k,{}).get('symbol'),price=q.get('price'),previousClose=q.get('previousClose'),quoteClose=q.get('quoteClose'),source=q.get('previousCloseSource')) for k,q in self.quotes.items() if k[0]!='IDX_I' and q.get('price')),5)),stocksWithPreviousClose=sum('previousClose' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),connectedSockets=self.connections,subscribed=getattr(self,'subscribed',0),instrumentsWithQuotes=sum('price' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),rankableStocks=(self.data or {}).get('breadth',{}).get('Total',0),expectedSockets=self.expected_sockets,stockPackets=self.stock_packets,indexPackets=self.index_packets,lastStockPacketAgeMs=round((time.time()-self.last_stock_received)*1000) if self.last_stock_received else None,socketErrors=dict(self.socket_errors),matchedIndices=sorted(m['symbol'] for k,m in self.master.items() if k[0]=='IDX_I'),quotePackets=self.received,lastPacketAgeMs=round((time.time()-self.last_received)*1000) if self.last_received else None,medianTradeAgeMs=round(statistics.median(l)) if l else None,p95TradeAgeMs=round(l[min(len(l)-1,int(.95*len(l)))]) if l else None,error=self.error,depthStatus=self.depth_status,depthConnected=self.depth_connected,depthSubscriptions=len(self.depth_active),depthPrewarmed=len(self.prewarm),depthPackets=self.depth_packets,bseFullPackets=self.full_depth_packets,cachedNseBooks=sum(k[0]=='NSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),cachedBseBooks=sum(k[0]=='BSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),marketOpen=session_open(),lastRankingMs=self.publish_ms,cacheTimestamp=(self.cached or {}).get('data',{}).get('stockTimestamp'),cacheError=self.cache_error,bootstrapStatus=self.bootstrap_status,bootstrapRows=self.bootstrap_rows,recoveryStatus=self.recovery_status,recoveryChecks=self.recovery_checks,recoveryUpdates=self.recovery_updates,bookRecoveryChecks=self.book_recovery_checks,cachedRestBooks=len(self.rest_books),bookResubscriptions=self.book_resubscriptions)
     def depth_targets(self, refresh=False):
-        """Prioritize clicked NSE symbols, then warm up to 18 movers per side.
-        Keep the warm list stable between refreshes to reduce subscription churn.
-        Caller may invoke without holding lock.
-        """
+        """Prioritize opened stocks, with optional prewarming for movers."""
         with self.lock:
             now=time.monotonic()
             self.wanted={k:t for k,t in self.wanted.items() if now-t<30}
-            if refresh:
+            if refresh and self.depth_prewarm_per_side:
                 data=self.data or {};self.prewarm=[]
                 for field in ('advances','declines'):
                     rows=[r for r in data.get(field,[]) if r.get('exchangeSegment')=='NSE_EQ']
                     metric=self.depth_sort
                     if metric!='pct':rows=sorted(rows,key=lambda r:r.get(metric) or 0,reverse=True)
                     keys=[(r['exchangeSegment'],r['securityId']) for r in rows]
-                    self.prewarm.extend(keys[:18])
+                    self.prewarm.extend(keys[:self.depth_prewarm_per_side])
             priority=sorted(self.wanted,key=self.wanted.get,reverse=True)
             return set(list(dict.fromkeys(priority+self.prewarm))[:50])
 

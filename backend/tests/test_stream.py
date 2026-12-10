@@ -22,6 +22,38 @@ class StreamTest(unittest.TestCase):
         with patch.object(self.live,'start'),TestClient(server.app) as c:
             with c.websocket_connect('/ws/market') as w:
                 b=w.receive_json();self.assertEqual(b['source'],'DhanHQ');self.assertEqual(b['status'],'error');self.assertIsNone(b['data'])
+
+    def test_nse_quote_subscriptions_are_batched_and_preserve_ticker_indices(self):
+        from unittest.mock import Mock
+
+        with patch.dict('os.environ', {'DHAN_NSE_FEED_MODE': ''}):
+            feed = Live()
+        ws = Mock()
+
+        def finish(**_):
+            feed.stop.set()
+            return 8, b''
+
+        ws.recv_data.side_effect = finish
+        keys = [('NSE_EQ', index) for index in range(101)] + [('IDX_I', 25)]
+        with patch.object(feed, 'connect', return_value=ws):
+            feed.quote_loop(keys)
+        messages = [server.json.loads(call.args[0]) for call in ws.send.call_args_list]
+        self.assertEqual([(msg['RequestCode'], msg['InstrumentCount']) for msg in messages],
+                         [(17, 100), (17, 1), (15, 1)])
+
+    def test_current_rest_price_can_coexist_with_delayed_equity_websocket(self):
+        self.seed()
+        key = ('NSE_EQ', 1333)
+        original_time = self.live.quotes[key]['tradeTime']
+        self.live.latest_equity_trade = 0
+        self.live.ingest(key, dict(price=99, tradeTime=original_time-40, volume=30000))
+        self.assertEqual(self.live.quotes[key]['price'], 101)
+        self.assertEqual(self.live.latest_equity_trade, original_time-40)
+        with patch.object(self.live, 'start'), TestClient(server.app) as client:
+            info = client.get('/api/market').json()
+            self.assertEqual(info['status'], 'partial')
+            self.assertGreaterEqual(info['stream']['latestEquityTradeAgeMs'], 40000)
     def test_market_and_stock_websockets(self):
         self.seed()
         with patch.object(self.live,'start'),TestClient(server.app) as c:

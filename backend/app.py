@@ -63,6 +63,7 @@ def market_snapshot():
         now = datetime.now(IST)
         last_stock = live.last_stock_received
         age = round((now.timestamp()-last_stock)*1000) if last_stock else None
+        trade_age = live.equity_trade_age_ms(now.timestamp())
         sockets = live.connections
         expected = live.expected_sockets
         errors = live.socket_errors.copy()
@@ -75,12 +76,13 @@ def market_snapshot():
             now-datetime.fromisoformat(data.get('stockTimestamp') or data['timestamp'])
         ).total_seconds() > 60:
             status = 'stale'
-        elif error or sockets < expected:
+        elif error or sockets < expected or (trade_age is not None and trade_age > 15000):
             status = 'partial'
         else:
             status = 'connected'
         info = dict(stage=live.stage, connectedSockets=sockets, expectedSockets=expected,
-                    lastStockPacketAgeMs=age, socketErrors=errors, lastRankingMs=live.publish_ms)
+                    lastStockPacketAgeMs=age, latestEquityTradeAgeMs=trade_age,
+                    socketErrors=errors, lastRankingMs=live.publish_ms)
         body = dict(mode='dhan', source='DhanHQ', status=status, data=data,
                     cached=cached, error=error, stream=info)
         return body, (live.rev, status, cached, error, errors, info['stage'])

@@ -1,6 +1,6 @@
 import json, struct, time, unittest
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from fastapi.testclient import TestClient
 import app as server
 from dhan_live import Live, parse_quote, quote_frames
@@ -23,6 +23,27 @@ class DepthTests(unittest.TestCase):
         self.assertEqual(fields['volume'],5000);self.assertEqual(fields['open'],99.);self.assertEqual(fields['high'],102.);self.assertEqual(len(fields['depth5']['bids']),5)
         self.assertEqual(fields['depth5']['asks'][4],dict(price=103.5,quantity=250,orders=3))
         self.assertEqual([code for code,_ in quote_frames(raw+raw)],[8,8])
+    def test_focused_nse_full_feed_populates_book_without_overwriting_quote(self):
+        self.live.wanted[self.nse] = time.monotonic()
+        raw = bytearray(full_packet(sid=1333))
+        raw[3] = 1
+        socket = Mock()
+
+        def receive(**kwargs):
+            self.live.stop.set()
+            return 2, raw
+
+        socket.recv_data.side_effect = receive
+        with patch.object(self.live, 'connect', return_value=socket) as connect:
+            self.live.depth_loop()
+        connect.assert_called_once_with()
+        subscription = json.loads(socket.send.call_args.args[0])
+        self.assertEqual(subscription['RequestCode'], 21)
+        self.assertEqual(subscription['InstrumentList'], [{'ExchangeSegment': 'NSE_EQ', 'SecurityId': '1333'}])
+        self.assertEqual(len(self.live.books[self.nse]['bids']), 5)
+        self.assertEqual(len(self.live.books[self.nse]['asks']), 5)
+        self.assertNotIn(self.nse, self.live.quotes)
+
     @patch('dhan_live.session_open',return_value=True)
     def test_bse_cache_and_analytics(self,_):
         self.live.ingest(*parse_quote(full_packet()));book=self.live.request_depth(532540,'BSE_EQ')
@@ -34,7 +55,7 @@ class DepthTests(unittest.TestCase):
     @patch('dhan_live.session_open',return_value=False)
     def test_closed_cache(self,_):
         self.live.ingest(*parse_quote(full_packet()));book=self.live.request_depth(532540,'BSE_EQ');self.assertEqual(book['status'],'closed');self.assertEqual(len(book['bids']),5)
-        empty=self.live.request_depth(1333);self.assertEqual(empty['status'],'closed');self.assertEqual(empty['levels'],20)
+        empty=self.live.request_depth(1333);self.assertEqual(empty['status'],'closed');self.assertEqual(empty['levels'],5)
     def test_selection_priority_and_limit(self):
         rows=lambda start:[dict(exchangeSegment='NSE_EQ',securityId=i) for i in range(start,start+22)]
         self.live.data={'advances':rows(1),'declines':rows(100)}

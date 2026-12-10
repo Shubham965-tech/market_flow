@@ -37,12 +37,12 @@ class BookRecoveryTests(unittest.TestCase):
     def test_rest_cannot_override_newer_ws_book(self):
         self.wsbook(self.b,self.now,raw=self.raw(99,100));self.l.recover_book(self.b,self.raw(),self.now-1,self.now)
         self.assertNotIn(self.b,self.l.rest_books);self.assertEqual(self.l.request_depth(2,'BSE_EQ')['bids'][0]['price'],99)
-    def test_deep_fresh_preferred_stale_fallback_then_fresh_again(self):
+    def test_legacy_deep_book_is_excluded_even_if_fresh(self):
         self.wsbook(self.n,self.now-25,20);self.l.recover_book(self.n,self.raw(98,99),self.now-1,self.now)
         book=self.l.request_depth(1);self.assertEqual(book['levels'],5);self.assertEqual(book['bids'][0]['price'],98)
-        self.wsbook(self.n,self.now,20);self.assertEqual(self.l.request_depth(1)['levels'],20)
+        self.wsbook(self.n,self.now,20);self.assertEqual(self.l.request_depth(1)['bids'][0]['price'],98)
     def test_resubscription_cooldown_and_focus(self):
-        self.wsbook(self.n,self.now-40,20)
+        self.l.books[self.n] = self.wsbook(self.n,self.now-40)
         self.assertEqual(self.l.depth_resubscribe_due([self.n]),[])
         self.l.focus_stock(self.n)
         self.assertEqual(self.l.depth_resubscribe_due([self.n]),[self.n])

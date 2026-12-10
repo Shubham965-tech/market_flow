@@ -124,6 +124,11 @@ def history(segment: str, id: int, day: str):
     return live.candles(segment, id, day)
 
 
+@app.get('/api/order-block-context')
+def order_block_context(segment: str, id: int, day: str):
+    return live.order_block_context(segment, id, day)
+
+
 @app.get('/api/company-info')
 def company_info(segment: str, id: int):
     feed = live

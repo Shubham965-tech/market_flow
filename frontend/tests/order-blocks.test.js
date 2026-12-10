@@ -1,141 +1,127 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {findOrderBlocks, orderBlockChartData, orderBlockPlan, orderBlockSetup} from '../src/order-blocks.js';
+import {
+  expectedCandleClose, findOrderBlocks, formingOrderBlockCandle, orderBlockChartData, orderBlockPlan, orderBlockSetup,
+} from '../src/order-blocks.js';
 
 const day = '2026-12-04';
-function candle(i, open, high, low, close) {
-  return {t: `${day}T09:${String(i+16).padStart(2,'0')}:00+05:30`, kind:'minuteClose', open, high, low, close};
+const start = Date.parse(day + 'T09:15:00Z');
+const prices = [
+  [100, 102, 98, 101], [101, 109, 100, 104], [104, 106, 99, 103],
+  [103, 108.8, 100, 104], [104, 104.5, 100, 101], [101, 103, 99, 102],
+  [102, 104, 100, 103], [103, 103.5, 100, 101], [101, 108.7, 100.5, 108.6],
+];
+const retest = [106, 107, 103, 104];
+
+function minutes(groups) {
+  return groups.flatMap(([open, high, low, close], index) => Array.from({length:5}, (_, minute) => ({
+    t: new Date(start + (index * 5 + minute + 1) * 60_000).toISOString().replace('.000Z', '+05:30'),
+    kind: 'minuteClose', open, high, low, close, volume: index === 7 ? 200 : 100,
+  })));
 }
-const baseline = Array.from({length: 9}, (_, i) => candle(i, 100, 100.5, 99.5, 100));
-const origin = candle(9, 100.2, 100.4, 99.4, 99.9);
-const breakout = candle(10, 100, 102.2, 99.8, 102);
-const retest = candle(11, 100.3, 101, 100, 100.8);
-const buy = [...baseline, origin, breakout, retest];
-const mirror = c => ({...c, open:200-c.open, high:200-c.low, low:200-c.high, close:200-c.close});
-const analyze = (candles, price, opts) => orderBlockSetup(findOrderBlocks(candles, day), {
-  price, tradeMs:Date.parse(candles.at(-1).t), nowMs:Date.parse(candles.at(-1).t),
-  feedStatus:'connected', ...opts,
+
+function setup(analysis, price, options = {}) {
+  return orderBlockSetup(analysis, { price, tradeMs:analysis.latestMs, nowMs:analysis.latestMs,
+    feedStatus:'connected', ...options });
+}
+
+const reflect = ([open, high, low, close]) => [200-open, 200-low, 200-high, 200-close];
+
+test('a finished five-minute breakout creates the full opposite candle zone in both directions', () => {
+  const history = minutes(prices);
+  const early = findOrderBlocks(history.slice(0, -1), day);
+  assert.equal(early.blocks.length, 0);
+  const analysis = findOrderBlocks(history, day);
+  assert.equal(analysis.candles.length, prices.length);
+  const [zone] = analysis.blocks;
+  assert.deepEqual([zone.side, zone.low, zone.high, zone.confirmedAt], ['buy', 100, 103.5, history.at(-1).t]);
+  assert.equal(zone.originAt, history[39].t);
+  assert.equal(zone.originVolume, 1000);
+  assert.equal(zone.relativeVolume, 2);
+  assert.equal(zone.displacement, 'Range expansion');
+  assert.equal(setup(analysis, 108.6).status, 'away');
+  assert.equal(setup(analysis, 99.9).status, 'testing');
+
+  const bearish = findOrderBlocks(minutes(prices.map(reflect)), day);
+  assert.deepEqual(bearish.blocks.map(block => [block.side, block.low, block.high]), [['sell', 96.5, 100]]);
 });
 
-test('a completed rejection confirms a bullish or bearish retest of the zone', () => {
-  const pending = analyze(buy.slice(0,-1), 102);
-  assert.equal(pending.status,'retest');
-  const result = analyze(buy, 100.8);
-  assert.equal(result.status,'confirmed');
-  assert.equal(result.block.side,'buy');
-  assert.deepEqual([result.block.low,result.block.high], [99.4,100.4]);
-  assert.equal(result.block.retestAt,retest.t);
-  const bearish = analyze(buy.map(mirror), 99.2);
-  assert.equal(bearish.status,'confirmed');
-  assert.equal(bearish.block.side,'sell');
+test('wicks and weak closes cannot create zones, but a fair value gap can validate a short displacement', () => {
+  const base = prices.slice(0, -1);
+  const wick = findOrderBlocks(minutes([...base, [101, 109, 100.5, 103.8]]), day);
+  assert.equal(wick.blocks.length, 0);
+  const weak = findOrderBlocks(minutes([...base, [104, 105.5, 100.5, 105]]), day);
+  assert.equal(weak.blocks.length, 0);
+  const gap = findOrderBlocks(minutes([...base.slice(0, -2), [103, 104, 100, 101],
+    [101, 103.5, 100, 102], [104.5, 105.5, 104.25, 105]]), day);
+  assert.equal(gap.blocks[0].displacement, 'Fair value gap');
 });
 
-test('a recent quote within the entry band is required for a confirmed setup', () => {
-  assert.equal(analyze(buy,101.6).status,'none');
-  assert.equal(analyze(buy,100.2).status,'none');
-  assert.equal(analyze(buy,99).status,'none');
-  assert.equal(analyze(buy,100.8,{feedStatus:'closed'}).status,'closed');
-  assert.equal(analyze(buy,100.8,{feedStatus:'stale'}).status,'delayed');
-  assert.equal(analyze(buy,100.8,{tradeMs:Date.parse(retest.t)-1000}).status,'none');
-  assert.equal(analyze(buy,100.8,{tradeMs:Date.parse(retest.t)+120000}).status,'delayed');
+test('a completed five-minute retest can hold a wick through the far edge; a close through invalidates it', () => {
+  const hold = [106, 107, 99, 104];
+  const broken = [106, 107, 99, 99.5];
+  for (const mirrored of [false, true]) {
+    const direction = group => mirrored ? reflect(group) : group;
+    const history = minutes([...prices, hold].map(direction));
+    const pending = findOrderBlocks(history.slice(0, -1), day);
+    const near = mirrored ? 96 : 104;
+    const match = block => block.side === (mirrored ? 'sell' : 'buy');
+    assert.equal(pending.blocks.find(match).retestAt, undefined);
+    const confirmed = findOrderBlocks(history, day);
+    assert.equal(setup(confirmed, near).status, 'confirmed');
+    assert.equal(confirmed.blocks.find(match).retestAt, history.at(-1).t);
+    const breached = minutes([...prices, broken].map(direction));
+    assert.ok(findOrderBlocks(breached.slice(0, -1), day).blocks.some(match));
+    assert.equal(findOrderBlocks(breached, day).blocks.some(match), false);
+  }
 });
 
-test('a weak rejection stays pending for both sides', () => {
-  const weak = [...buy.slice(0, -1), candle(11, 100.3, 101.4, 100, 100.8)];
-  assert.equal(analyze(weak, 100.8).status, 'retest');
-  assert.equal(analyze(weak.map(mirror), 99.2).status, 'retest');
+test('a missing minute cannot form a structure candle or keep an unverified zone active', () => {
+  const history = minutes([...prices, retest, retest]);
+  history.splice(46, 1);
+  const analysis = findOrderBlocks(history, day);
+  assert.equal(analysis.candles.length, 10);
+  assert.equal(analysis.blocks.length, 0);
+  assert.equal(analysis.ready, false);
 });
 
-test('a close through the zone, a missing candle or an expired retest rules out confirmation', () => {
-  assert.equal(analyze([...buy,candle(12,100,100,99,99.2)],100.8).status,'none');
-  assert.equal(analyze([...buy,candle(13,100,101,99.8,100.8)],100.8).status,'collecting');
-  const followThrough = [12,13,14].map(i => candle(i,100.8,101,100.6,100.9));
-  assert.equal(analyze([...buy,...followThrough],100.8).status,'none');
-  assert.equal(analyze([...buy.slice(0,-1),{...retest,kind:'tick'}],100.8).status,'retest');
+test('stale quotes or missing recent one-minute closes suppress the live setup', () => {
+  const analysis = findOrderBlocks(minutes([...prices, retest]), day);
+  assert.equal(setup(analysis, 104, {feedStatus:'closed'}).status, 'closed');
+  assert.equal(setup(analysis, 104, {tradeMs:analysis.latestMs - 120_000}).status, 'delayed');
+  assert.equal(setup(analysis, 104, {nowMs:analysis.latestMs + 63_000}).status, 'delayed');
+  assert.equal(expectedCandleClose(analysis.latestMs + 62_999), analysis.latestMs);
 });
 
-test('an earlier retest needs the latest candle after the publication grace period', () => {
-  const retestMs = Date.parse(retest.t);
-  const tradeMs = retestMs + 61_000;
-  assert.equal(analyze(buy, 100.8, { tradeMs, nowMs:retestMs+62_000 }).status, 'confirmed');
-  assert.equal(analyze(buy, 100.8, { tradeMs, nowMs:retestMs+63_000 }).status, 'delayed');
-  const latest = candle(12, 100.8, 101, 100.6, 100.9);
-  assert.equal(analyze([...buy, latest], 100.8, { tradeMs, nowMs:retestMs+63_000 }).status, 'confirmed');
+test('setup levels use unbroken swings and reprice the entry only while the quote is near', () => {
+  const analysis = findOrderBlocks(minutes([...prices, retest]), day);
+  const block = setup(analysis, 104).block;
+  const live = orderBlockPlan(analysis, block, 104);
+  assert.deepEqual(live.targets.map(target => [target.label, target.price]), [['R1',108.7],['R2',108.8]]);
+  assert.equal(live.atQuote, true);
+  assert.equal(live.targets[1].rewardRisk.toFixed(2), '1.20');
+  const away = orderBlockPlan(analysis, block, 115);
+  assert.equal(away.atQuote, false);
+  assert.equal(away.entry, 103.5);
+  assert.deepEqual(away.targets, []);
+  const taken = findOrderBlocks(minutes([...prices, retest, [105, 110.5, 104, 110]]), day);
+  assert.deepEqual(orderBlockPlan(taken, taken.blocks[0], 110).targets, []);
 });
 
-test('chart levels use observed swing prices and completed candles on either side of a block', () => {
-  const bars = [
-    candle(0, 100, 102, 98, 100),
-    candle(1, 100, 103, 97, 100),
-    candle(2, 100, 107, 94, 100),
-    candle(3, 100, 103, 98, 100),
-    candle(4, 100, 102, 98, 100),
-    candle(5, 100, 105, 97, 100),
-    candle(6, 100, 102, 98, 100),
-    candle(7, 100, 101, 98, 100),
-    candle(8, 100, 102, 99, 101),
-  ];
-  const block = { side: 'buy', low: 99, high: 100, originAt: bars[8].t };
-  const analysis = findOrderBlocks([...bars, { ...bars[8], kind: 'tick' }], day);
-  const chart = orderBlockChartData(analysis.candles, block, 101);
-  assert.equal(chart.visible.length, bars.length);
-  assert.equal(chart.resistance, 105);
-  assert.equal(chart.support, 97);
-  assert.equal(chart.liquidity, 94);
-
-  const bearish = findOrderBlocks(bars.map(mirror), day);
-  const reflected = orderBlockChartData(bearish.candles, { ...block, side:'sell', low:100, high:101 }, 99);
-  assert.equal(reflected.support, 95);
-  assert.equal(reflected.resistance, 103);
-  assert.equal(reflected.liquidity, 106);
-});
-
-test('chart keeps the visible block origin and falls back to the last candle close', () => {
-  const start = Date.parse(`${day}T09:16:00+05:30`);
-  const seed = candle(0, 100, 101, 99, 100);
-  const candles = Array.from({length:60}, (_, i) => ({ ...seed, ms:start + i * 60_000 }));
-  const block = { side:'buy', low:99, high:100, originAt:new Date(candles[5].ms).toISOString() };
-  assert.equal(orderBlockChartData([], block), null);
-  const chart = orderBlockChartData(candles, block, undefined);
-  assert.equal(chart.visible[0].ms, candles[3].ms);
-  assert.equal(chart.price, 100);
-  assert.equal(chart.liquidity, null);
-});
-
-test('the forming candle updates chart bounds without setting completed-candle levels', () => {
-  const analysis = findOrderBlocks(buy, day);
-  const forming = candle(12, 101, 110, 95, 102);
-  const completed = orderBlockChartData(analysis.candles, null, 102);
-  const chart = orderBlockChartData(analysis.candles, null, 102, forming);
+test('live forming candle combines known minutes and a trade-driven minute, without qualifying zones', () => {
+  const history = minutes(prices);
+  const analysis = findOrderBlocks(history.slice(0,-2), day);
+  const {t} = history.at(-2);
+  const now = Date.parse(t) - 1000;
+  const forming = formingOrderBlockCandle(analysis, {t,open:100,high:120,low:98,close:119}, now);
+  assert.equal(forming.high, 120);
+  assert.equal(forming.volume, null);
+  assert.equal(forming.ms, Date.parse(history.at(-1).t));
+  const chart = orderBlockChartData(analysis, null, 119, forming);
   assert.equal(chart.visible.at(-1).forming, true);
-  assert.equal(chart.max, 110);
-  assert.equal(chart.min, 95);
-  assert.equal(chart.resistance, completed.resistance);
-  assert.equal(chart.support, completed.support);
-  assert.equal(orderBlockChartData([], null, 102, forming).visible.length, 1);
-  const alreadyClosed = orderBlockChartData(analysis.candles, null, 102, retest);
-  assert.equal(alreadyClosed.visible.length, analysis.candles.length);
-  assert.equal(alreadyClosed.visible.at(-1).forming, undefined);
-});
-
-test('trade plan uses the latest entry reference and reports each directional target separately', () => {
-  const bars = [102,103,107,103,102,105,102,101,102].map(
-    (high, i) => candle(i, 100, high, 200-high, 100),
-  );
-  const analysis = findOrderBlocks(bars, day);
-  const bullish = orderBlockPlan(analysis.candles, { side:'buy', low:99, high:100 }, 101);
-  assert.equal(bullish.invalidation, 99);
-  assert.equal(bullish.risk, 2);
-  assert.deepEqual(bullish.targets, [
-    { label:'R1', price:105, rewardRisk:2 },
-    { label:'R2', price:107, rewardRisk:3 },
-  ]);
-  const bearish = orderBlockPlan(analysis.candles, { side:'sell', low:100, high:101 }, 99);
-  assert.equal(bearish.invalidation, 101);
-  assert.deepEqual(bearish.targets, [
-    { label:'S1', price:95, rewardRisk:2 },
-    { label:'S2', price:93, rewardRisk:3 },
-  ]);
-  assert.equal(orderBlockPlan(analysis.candles, null, 101), null);
-  assert.deepEqual(orderBlockPlan(analysis.candles, { side:'buy', low:105, high:107 }, 107).targets, []);
+  assert.equal(chart.max, 120);
+  assert.equal(analysis.blocks.length, 0);
+  assert.equal(formingOrderBlockCandle(analysis, {t}, now + 1000), null);
+  const gapped = findOrderBlocks(history.slice(0,-2).filter((_,index) => index !== history.length - 4), day);
+  assert.equal(formingOrderBlockCandle(gapped, {t}, now), null);
 });

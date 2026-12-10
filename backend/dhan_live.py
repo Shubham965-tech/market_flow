@@ -975,33 +975,75 @@ class Live:
         except ValueError:
             return {'status':'unavailable', 'history':[]}
 
-        key = (segment, sid, str(day))
+        def lifetime(result):
+            points = result['history']
+            if not points:
+                return 3
+            wall = time.time()
+            if day < datetime.fromtimestamp(wall, IST).date():
+                return 600
+            expected_close = int((wall - 3) // 60) * 60
+            return 30 if epoch(points[-1]['t']) >= expected_close else 3
+
+        return self.cached_history((segment, sid, str(day)), lambda: self.fetch_candles(segment, sid, day), lifetime)
+
+    def order_block_context(self, segment, sid, day):
+        with self.lock:
+            eligible = (segment, sid) in self.master or (segment, sid) in self.cached_rows
+        if segment not in ('NSE_EQ', 'BSE_EQ') or not eligible:
+            return {'status': 'unavailable'}
+        try:
+            day = datetime.strptime(day, '%Y-%m-%d').date()
+        except ValueError:
+            return {'status': 'unavailable'}
+        if day > datetime.now(IST).date():
+            return {'status': 'unavailable'}
+
+        def fetch():
+            try:
+                body = self.history_request('historical', dict(
+                    securityId=str(sid), exchangeSegment=segment, instrument='EQUITY', expiryCode=0, oi=False,
+                    fromDate=str(day - timedelta(days=120)), toDate=str(day),
+                ))
+                ranges = {}
+                for stamp, high, low in zip(body['timestamp'], body['high'], body['low']):
+                    if not all(isinstance(value, (float, int)) and math.isfinite(value) and value > 0
+                               for value in (stamp, high, low)) or high < low:
+                        continue
+                    session = datetime.fromtimestamp(stamp, IST).date()
+                    if session < day:
+                        ranges[session] = high - low
+                previous = sorted(ranges)[-50:]
+                if len(previous) != 50:
+                    return {'status': 'unavailable', 'sessions': len(previous)}
+                return {'status': 'updated', 'sessions': 50,
+                        'averageRange': statistics.mean(ranges[session] for session in previous)}
+            except (KeyError, TypeError, ValueError, OSError, HTTPReadError, OverflowError):
+                return {'status': 'unavailable'}
+
+        return self.cached_history(('daily-range', segment, sid, str(day)), fetch,
+                                   lambda result: 3600 if result['status'] == 'updated' else 30)
+
+    def cached_history(self, key, fetch, lifetime):
         with self.history_lock:
             cached = self.history_cache.get(key)
-            if cached:
-                cached_at, result = cached
-                points = result['history']
-                wall = time.time()
-                if not points:
-                    ttl = 3
-                elif day < datetime.fromtimestamp(wall, IST).date():
-                    ttl = 600
-                else:
-                    expected_close = int((wall-3)//60)*60
-                    ttl = 30 if epoch(points[-1]['t']) >= expected_close else 3
-                if time.monotonic()-cached_at < ttl:
-                    return result
+            if cached and time.monotonic() - cached[0] < lifetime(cached[1]):
+                return cached[1]
             pending = self.history_pending.get(key)
-            if pending is None:
+            owner = pending is None
+            if owner:
                 pending = Future()
                 self.history_pending[key] = pending
-                fetch = True
-            else:
-                fetch = False
-        if not fetch:
+        if not owner:
             return pending.result()
 
-        result = self.fetch_candles(segment, sid, day)
+        try:
+            result = fetch()
+        except Exception as exc:
+            with self.history_lock:
+                self.history_pending.pop(key)
+                pending.set_exception(exc)
+            raise
         with self.history_lock:
             if len(self.history_cache) >= 512 and key not in self.history_cache:
                 self.history_cache.pop(next(iter(self.history_cache)))
@@ -1030,13 +1072,19 @@ class Live:
             ))
             now = time.time()
             points = {}
-            for t, o, h, l, c in zip(*(body[k] for k in ('timestamp', 'open', 'high', 'low', 'close'))):
+            volumes = body.get('volume')
+            if not isinstance(volumes, list):
+                volumes = []
+            for index, (t, o, h, l, c) in enumerate(zip(*(body[k] for k in ('timestamp', 'open', 'high', 'low', 'close')))):
                 if not all(isinstance(n, (int, float)) and math.isfinite(n) and n > 0 for n in (t,o,h,l,c)):
                     continue
                 if l > min(o,c) or h < max(o,c) or t+60 > now or datetime.fromtimestamp(t,IST).date() != day:
                     continue
+                volume = volumes[index] if index < len(volumes) else None
+                if not isinstance(volume, (int, float)) or not math.isfinite(volume) or volume < 0:
+                    volume = None
                 points[t] = dict(t=datetime.fromtimestamp(t+60,IST).isoformat(), price=c, open=o,
-                                 high=h, low=l, close=c, volume=None, kind='minuteClose')
+                                 high=h, low=l, close=c, volume=volume, kind='minuteClose')
             return {'status':'updated', 'history':[points[t] for t in sorted(points)]}
         except Exception as e:
             return {'status':'unavailable', 'history':[], 'reason':safe_error('Dhan historical API', e)}

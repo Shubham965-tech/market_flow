@@ -1,5 +1,5 @@
 import unittest, time, io, json
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import patch
 from dhan_live import Live
 from market import IST
@@ -43,6 +43,24 @@ class RecoveryTest(unittest.TestCase):
         with patch('dhan_live.urlopen',side_effect=lambda *a,**k:response()),patch.object(self.live.stop,'wait',return_value=False) as wait:
             self.live.rest_quotes([self.key]);self.live.rest_quotes([self.key])
         self.assertGreater(wait.call_args.args[0],.9)
+
+    def test_intraday_candles_preserve_volume_when_available(self):
+        times = [self.now-120, self.now-60, self.now]
+        response = dict(timestamp=times, open=[18]*3, high=[19]*3, low=[17]*3,
+                        close=[18.4]*3, volume=[1200, -1, 500])
+        with patch.object(self.live, 'history_request', return_value=response):
+            result = self.live.candles(*self.key, '2026-12-04')
+        self.assertEqual([bar['volume'] for bar in result['history']], [1200, None])
+
+    def test_range_context_uses_the_last_50_completed_sessions_and_is_cached(self):
+        day = datetime(2026, 12, 4, tzinfo=IST)
+        times = [(day-timedelta(days=i)).timestamp() for i in range(52)]
+        response = dict(timestamp=times, high=[200, *([110]*50), 200], low=[100]*52)
+        with patch.object(self.live, 'history_request', return_value=response) as request:
+            result = self.live.order_block_context(*self.key, '2026-12-04')
+            self.assertEqual(result, {'status':'updated', 'sessions':50, 'averageRange':10})
+            self.assertEqual(self.live.order_block_context(*self.key, '2026-12-04'), result)
+            request.assert_called_once()
 
     def test_forming_candle_tracks_live_trades_and_expires_at_minute_boundary(self):
         with patch('dhan_live.time.time', return_value=self.now + 20):

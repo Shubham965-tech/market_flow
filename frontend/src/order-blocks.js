@@ -1,164 +1,197 @@
 const MINUTE = 60_000;
+export const ORDER_BLOCK_INTERVAL = 5 * MINUTE;
 const PUBLICATION_GRACE = 3_000;
-const BASELINE_BARS = 10;
-const STRUCTURE_BARS = 5;
-const ORIGIN_BARS = 4;
-const MAX_BLOCK_AGE = 60;
-const RETEST_BARS = 3;
+const BASELINE_BARS = 5;
+const ORIGIN_BARS = 3;
 
 export function expectedCandleClose(nowMs) {
   return Math.floor((nowMs - PUBLICATION_GRACE) / MINUTE) * MINUTE;
 }
 
-export function findOrderBlocks(history, day) {
-  const unique = new Map();
+function completedMinutes(history, day) {
+  const byTime = new Map();
   for (const candle of history) {
     const { t, kind, open, high, low, close } = candle;
     const ms = Date.parse(t);
-    if (kind !== 'minuteClose' || t?.slice(0, 10) !== day || !Number.isFinite(ms)) continue;
+    if (kind !== 'minuteClose' || t?.slice(0, 10) !== day || !Number.isFinite(ms) || ms % MINUTE !== 0) continue;
     if (![open, high, low, close].every(n => Number.isFinite(n) && n > 0)
         || low > Math.min(open, close) || high < Math.max(open, close)) continue;
-    unique.set(ms, { ...candle, ms });
+    byTime.set(ms, { ...candle, ms });
   }
-  const bars = [...unique.values()].sort((a, b) => a.ms-b.ms);
+  return [...byTime.values()].sort((a, b) => a.ms - b.ms);
+}
+
+function aggregate(group, ms, t) {
+  return {
+    t, ms, open: group[0].open, close: group.at(-1).close,
+    high: Math.max(...group.map(bar => bar.high)), low: Math.min(...group.map(bar => bar.low)),
+    volume: group.every(bar => Number.isFinite(bar.volume) && bar.volume >= 0)
+      ? group.reduce((sum, bar) => sum + bar.volume, 0) : null,
+  };
+}
+
+export function formingOrderBlockCandle(analysis, forming, nowMs = Date.now()) {
+  const ms = Date.parse(forming?.t);
+  if (!Number.isFinite(ms) || ms <= nowMs || ms - nowMs > MINUTE || ms <= (analysis.latestMs ?? -Infinity)) return null;
+  const end = Math.ceil(ms / ORDER_BLOCK_INTERVAL) * ORDER_BLOCK_INTERVAL;
+  const start = end - ORDER_BLOCK_INTERVAL;
+  const minutes = analysis.unfinished;
+  if (minutes.length !== (ms - start) / MINUTE - 1
+      || (minutes.length && (minutes[0].ms !== start + MINUTE || minutes.at(-1).ms !== ms - MINUTE))) return null;
+  return aggregate([...minutes, forming], end, new Date(end).toISOString());
+}
+
+function swingAt(left, pivot, right) {
+  if (!left || pivot.ms - left.ms !== ORDER_BLOCK_INTERVAL || right.ms - pivot.ms !== ORDER_BLOCK_INTERVAL) return [];
+  const levels = [];
+  if (pivot.high >= left.high && pivot.high >= right.high && (pivot.high > left.high || pivot.high > right.high)) {
+    levels.push({ side: 'high', price: pivot.high });
+  }
+  if (pivot.low <= left.low && pivot.low <= right.low && (pivot.low < left.low || pivot.low < right.low)) {
+    levels.push({ side: 'low', price: pivot.low });
+  }
+  return levels;
+}
+
+function breakoutBlock(baseline, candle, swung) {
+  const bullish = candle.close > candle.open;
+  if (candle.close === candle.open || !swung.some(level => level.side === (bullish ? 'high' : 'low'))) return null;
+
+  const origin = baseline.slice(-ORIGIN_BARS).reverse()
+    .find(bar => bullish ? bar.close < bar.open : bar.close > bar.open);
+  if (!origin || origin.low === origin.high) return null;
+
+  const distance = bullish ? candle.close - origin.high : origin.low - candle.close;
+  const range = baseline.reduce((sum, bar) => sum + bar.high - bar.low, 0) / BASELINE_BARS;
+  const leg = [...baseline.filter(bar => bar.ms >= origin.ms), candle];
+  const hasGap = leg.some((bar, index) => index >= 2
+    && (bullish ? bar.low > leg[index - 2].high : bar.high < leg[index - 2].low));
+  if (distance <= 0 || range <= 0 || (!hasGap && distance < range)) return null;
+
+  const volumes = baseline.filter(bar => bar.ms !== origin.ms).map(bar => bar.volume);
+  const averageVolume = volumes.every(Number.isFinite) ? volumes.reduce((a, b) => a + b, 0) / volumes.length : 0;
+  return {
+    side: bullish ? 'buy' : 'sell', low: origin.low, high: origin.high,
+    originAt: origin.t, confirmedAt: candle.t, confirmedMs: candle.ms,
+    originVolume: origin.volume, relativeVolume: averageVolume > 0 && Number.isFinite(origin.volume)
+      ? origin.volume / averageVolume : null,
+    displacement: hasGap ? 'Fair value gap' : 'Range expansion',
+  };
+}
+
+export function findOrderBlocks(history, day) {
+  const minutes = completedMinutes(history, day);
+  const candles = [];
+  let unfinished = [];
+  let run = [];
   let blocks = [];
-  let run = 0;
-  for (let i = 0; i < bars.length; i++) {
-    const candle = bars[i];
-    const consecutive = i > 0 && candle.ms-bars[i-1].ms === MINUTE;
-    run = consecutive ? run+1 : 1;
-    // An omitted minute could contain an invalidation or a retest.
-    if (!consecutive) blocks = [];
-    blocks = blocks.filter(block => i-block.confirmedIndex <= MAX_BLOCK_AGE
-      && (block.side === 'buy' ? candle.close >= block.low : candle.close <= block.high));
+  let levels = [];
+  for (const minute of minutes) {
+    if (unfinished.length && minute.ms !== unfinished.at(-1).ms + MINUTE) unfinished = [];
+    unfinished.push(minute);
+    if (minute.ms % ORDER_BLOCK_INTERVAL !== 0) continue;
+
+    const group = unfinished;
+    unfinished = [];
+    if (group.length !== 5 || group[0].ms !== minute.ms - 4 * MINUTE) continue;
+    const candle = aggregate(group, minute.ms, minute.t);
+    candles.push(candle);
+    if (candle.ms - (run.at(-1)?.ms ?? 0) !== ORDER_BLOCK_INTERVAL) {
+      run = [];
+      blocks = [];
+      levels = [];
+    }
+
+    // A pivot becomes available only when the candle on its right closes.
+    levels.push(...swingAt(run.at(-2), run.at(-1), candle));
+    const crossed = levels.filter(level => level.side === 'high' ? candle.close > level.price : candle.close < level.price);
+    const lastHigh = levels.findLast(level => level.side === 'high');
+    const lastLow = levels.findLast(level => level.side === 'low');
+    const lastSwingBroken = crossed.filter(level => level === lastHigh || level === lastLow);
+    levels = levels.filter(level => !crossed.includes(level));
+    blocks = blocks.filter(block => block.side === 'buy' ? candle.close >= block.low : candle.close <= block.high);
 
     for (const block of blocks) {
-      if (block.retestIndex != null || candle.low > block.high || candle.high < block.low) continue;
-      const third = (candle.high - candle.low) / 3;
-      const rejected = block.side === 'buy'
-        ? candle.close > block.high && candle.close > candle.open && candle.close >= candle.high - third
-        : candle.close < block.low && candle.close < candle.open && candle.close <= candle.low + third;
-      if (rejected) {
-        block.retestIndex = i;
-        block.retestAt = candle.t;
-        block.retestMs = candle.ms;
+      if (block.retestAt || candle.low > block.high || candle.high < block.low) continue;
+      const held = block.side === 'buy' ? candle.close > block.high : candle.close < block.low;
+      if (held) block.retestAt = candle.t;
+    }
+
+    if (run.length >= BASELINE_BARS) {
+      const candidate = breakoutBlock(run.slice(-BASELINE_BARS), candle, lastSwingBroken);
+      if (candidate && !blocks.some(block => block.side === candidate.side && block.originAt === candidate.originAt)) {
+        blocks.push(candidate);
       }
     }
-
-    if (run <= BASELINE_BARS) continue;
-    const baseline = bars.slice(i-BASELINE_BARS, i);
-    const averageRange = baseline.reduce((sum, b) => sum+b.high-b.low, 0)/BASELINE_BARS;
-    const body = candle.close-candle.open;
-    if (averageRange <= 0 || Math.abs(body) < 1.25*averageRange) continue;
-    const structure = baseline.slice(-STRUCTURE_BARS);
-    const bullish = body > 0 && candle.close > Math.max(...structure.map(b => b.high));
-    const bearish = body < 0 && candle.close < Math.min(...structure.map(b => b.low));
-    if (!bullish && !bearish) continue;
-    const origin = baseline.slice(-ORIGIN_BARS).reverse().find(b => bullish ? b.close < b.open : b.close > b.open);
-    if (!origin || origin.low === origin.high || (bullish ? candle.close <= origin.high : candle.close >= origin.low)) continue;
-
-    const side = bullish ? 'buy' : 'sell';
-    // A later leg from the same origin keeps the original retest and expiry.
-    if (!blocks.some(block => block.side === side && block.originAt === origin.t)) {
-      blocks.push({side, low: origin.low, high: origin.high, originAt: origin.t,
-        confirmedAt: candle.t, confirmedIndex: i});
-    }
+    run.push(candle);
   }
-  return { blocks, candles: bars, ready: run > BASELINE_BARS, latestMs: bars.at(-1)?.ms, latestIndex: bars.length-1 };
+
+  const latestMs = minutes.at(-1)?.ms;
+  // At an incomplete five-minute close, earlier zones cannot be assessed safely.
+  const expectedStructure = Math.floor(latestMs / ORDER_BLOCK_INTERVAL) * ORDER_BLOCK_INTERVAL;
+  const structureFresh = expectedStructure === run.at(-1)?.ms;
+  return { blocks: structureFresh ? blocks : [], candles, levels: structureFresh ? levels : [],
+    ready: structureFresh && run.length > BASELINE_BARS, latestMs, unfinished };
 }
 
-function swingLevels(candles) {
-  const swingHighs = [];
-  const swingLows = [];
-  for (let i = 2; i < candles.length - 2; i++) {
-    const window = candles.slice(i - 2, i + 3);
-    if (window[4].ms - window[0].ms !== 4 * MINUTE) continue;
-    const pivot = candles[i];
-    const neighbors = [window[0], window[1], window[3], window[4]];
-    if (neighbors.every(candle => candle.high < pivot.high)) swingHighs.push(pivot.high);
-    if (neighbors.every(candle => candle.low > pivot.low)) swingLows.push(pivot.low);
-  }
-  return { swingHighs, swingLows };
-}
-
-export function orderBlockPlan(candles, block, entry) {
-  if (!block || !Number.isFinite(entry)) return null;
-  const { side, low, high } = block;
+function ahead(levels, side, reference) {
   const buy = side === 'buy';
-  const direction = buy ? 1 : -1;
-  const invalidation = buy ? low : high;
-  const risk = direction * (entry - invalidation);
-  if (risk <= 0 || (buy ? entry < high : entry > low)) return null;
-
-  const { swingHighs, swingLows } = swingLevels(candles);
-  const extreme = buy ? Math.max(...candles.map(bar => bar.high)) : Math.min(...candles.map(bar => bar.low));
-  const candidates = [...new Set([...(buy ? swingHighs : swingLows), extreme])];
-  const targets = candidates.filter(value => Number.isFinite(value) && direction * (value - entry) > 0)
-    .sort((a, b) => direction * (a - b)).slice(0, 2)
-    .map((price, index) => ({
-      label: `${buy ? 'R' : 'S'}${index + 1}`,
-      price,
-      rewardRisk: direction * (price - entry) / risk,
-    }));
-  return { side, entry, invalidation, risk, targets };
+  return [...new Set(levels.filter(level => buy ? level.side === 'high' && level.price > reference
+    : level.side === 'low' && level.price < reference).map(level => level.price))]
+    .sort((a, b) => buy ? a - b : b - a);
 }
 
-export function orderBlockChartData(candles, block, quote, forming) {
-  const completed = candles.at(-1);
-  const formingMs = Date.parse(forming?.t);
-  const current = formingMs > (completed?.ms ?? -Infinity) ? { ...forming, ms: formingMs, forming: true } : null;
+export function orderBlockPlan(analysis, block, price) {
+  if (!block) return null;
+  const buy = block.side === 'buy';
+  const edge = buy ? block.high : block.low;
+  const invalidation = buy ? block.low : block.high;
+  const distance = buy ? price - edge : edge - price;
+  const atQuote = Number.isFinite(price) && distance >= 0 && distance <= block.high - block.low;
+  const entry = atQuote ? price : edge;
+  const risk = Math.abs(entry - invalidation);
+  const targetBoundary = Number.isFinite(price) ? buy ? Math.max(entry, price) : Math.min(entry, price) : entry;
+  const targets = ahead(analysis.levels, block.side, targetBoundary).slice(0, 2).map((target, index) => ({
+    label: `${buy ? 'R' : 'S'}${index + 1}`, price: target, rewardRisk: Math.abs(target - entry) / risk,
+  }));
+  return { side: block.side, entry, atQuote, invalidation, targets };
+}
+
+export function orderBlockChartData(analysis, block, quote, forming) {
+  const completed = analysis.candles.at(-1);
+  const current = forming && forming.ms > (completed?.ms ?? -Infinity) ? { ...forming, forming: true } : null;
   const last = current ?? completed;
   if (!last) return null;
 
   const origin = Date.parse(block?.originAt);
-  const start = Math.min(last.ms - 35 * MINUTE, Number.isFinite(origin) ? origin - 2 * MINUTE : last.ms);
-  const visible = candles.filter(candle => candle.ms >= start);
+  const start = Math.min(last.ms - 24 * ORDER_BLOCK_INTERVAL, Number.isFinite(origin) ? origin - ORDER_BLOCK_INTERVAL : last.ms);
+  const visible = analysis.candles.filter(candle => candle.ms >= start);
+  if (current) visible.push(current);
   const price = Number.isFinite(quote) && quote > 0 ? quote : last.close;
-  const high = Math.max(...visible.map(candle => candle.high));
-  const low = Math.min(...visible.map(candle => candle.low));
   const upper = Math.max(price, block?.high ?? price);
   const lower = Math.min(price, block?.low ?? price);
-  const { swingHighs, swingLows } = swingLevels(visible);
-
-  const above = swingHighs.filter(level => level > upper);
-  const below = swingLows.filter(level => level < lower);
-  const resistance = above.length ? Math.min(...above) : high > upper ? high : null;
-  const support = below.length ? Math.max(...below) : low < lower ? low : null;
-  const side = block?.side;
-  const liquidity = side === 'buy' && support != null && low < support ? low
-    : side === 'sell' && resistance != null && high > resistance ? high : null;
-
-  return {
-    visible: current ? [...visible, current] : visible,
-    price, support, resistance, liquidity,
-    min: Math.min(low, lower, current?.low ?? price),
-    max: Math.max(high, upper, current?.high ?? price),
-  };
+  const resistance = ahead(analysis.levels, 'buy', upper)[0] ?? null;
+  const support = ahead(analysis.levels, 'sell', lower)[0] ?? null;
+  return { visible, price, support, resistance,
+    min: Math.min(lower, ...visible.map(candle => candle.low)),
+    max: Math.max(upper, ...visible.map(candle => candle.high)) };
 }
 
 export function orderBlockSetup(analysis, { price, tradeMs, feedStatus, nowMs = Date.now() }) {
-  const { blocks, latestIndex, latestMs, ready } = analysis;
+  const { blocks, latestMs, ready } = analysis;
   if (feedStatus === 'closed') return { status: 'closed' };
   if (!ready) return { status: 'collecting' };
   if (feedStatus !== 'connected' || !Number.isFinite(tradeMs) || !Number.isFinite(price)
       || latestMs > nowMs || tradeMs > nowMs + PUBLICATION_GRACE || latestMs < expectedCandleClose(nowMs)
-      || tradeMs-latestMs >= 2*MINUTE || latestMs-tradeMs > MINUTE) {
-    return { status: 'delayed' };
-  }
+      || nowMs - tradeMs >= 2 * MINUTE) return { status: 'delayed' };
 
-  const setups = blocks.filter(block => {
-    const distance = block.side === 'buy' ? price-block.high : block.low-price;
-    return block.retestIndex != null && latestIndex-block.retestIndex < RETEST_BARS
-      && tradeMs >= block.retestMs && distance >= 0 && distance <= block.high-block.low;
-  });
-  if (setups.some(block => block.side === 'buy') && setups.some(block => block.side === 'sell')) {
-    return { status: 'conflict' };
-  }
-  const confirmed = setups.reduce((latest, block) => !latest || block.retestIndex >= latest.retestIndex ? block : latest, null);
-  if (confirmed) return { status: 'confirmed', block: confirmed };
-
-  const pending = blocks.filter(block => block.retestIndex == null
-    && (block.side === 'buy' ? price >= block.low : price <= block.high));
-  const block = pending.at(-1);
-  return { status: block ? 'retest' : 'none', block };
+  if (!blocks.length) return { status: 'none' };
+  const beyond = block => block.side === 'buy' ? price < block.low : price > block.high;
+  const candidates = blocks.filter(block => !beyond(block));
+  const distance = block => Math.max(0, block.low - price, price - block.high);
+  const block = (candidates.length ? candidates : blocks)
+    .reduce((best, candidate) => distance(candidate) <= distance(best) ? candidate : best);
+  if (beyond(block)) return { status: 'testing', block };
+  const near = distance(block) <= block.high - block.low;
+  return { status: !near ? 'away' : block.retestAt ? 'confirmed' : 'retest', block };
 }

@@ -285,3 +285,6 @@
 .stock-directory li span { font-size: 11px; }
 .stock-profile { color: #d8d0dc; font-size: 13px; line-height: 1.5; }
 .stock-exchange-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+
+.ob-volume{fill:currentColor;opacity:.4}
+.ob-context{margin-top:12px}

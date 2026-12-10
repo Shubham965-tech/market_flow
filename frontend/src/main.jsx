@@ -222,7 +222,7 @@ const Group = React.memo(function Group({ side, rows, onClick, sort }) {
   );
 });
 
-const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
+const Detail = React.memo(function Detail({ row: initialRow, onClose, breadth }) {
   const [detail,setDetail]=useState(null);
   const [detailConnection,setDetailConnection]=useState('connecting');
   useEffect(()=>{
@@ -281,6 +281,19 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
     refresh();
     return ()=>{controller.abort();clearTimeout(timer);};
   },[row.securityId,row.exchangeSegment,day]);
+  const [orderContext, setOrderContext] = useState(null);
+  useEffect(() => {
+    if (!row.securityId || !day) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ segment: row.exchangeSegment, id: row.securityId, day });
+    fetch(`${API}/api/order-block-context?${params}`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(result => {
+        if (!controller.signal.aborted) setOrderContext({ day, averageRange: result?.averageRange });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [row.exchangeSegment, row.securityId, day]);
   const combined=useMemo(()=>mergeSessionHistory(backfill,row.history,day),[row.history,backfill,day]);
   const blockAnalysis=useMemo(()=>findOrderBlocks(backfill||[],day),[backfill,day]);
   const setup=orderBlockSetup(blockAnalysis,{
@@ -301,7 +314,8 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
         <p className="eyebrow">{isHfcl ? 'HFCL Limited (Himachal Futuristic Communications Limited)' : row.name || 'Stock overview'}</p>
         {isHfcl && <p className="stock-profile">Telecom infrastructure and networking technology company based in Gurugram, India.</p>}
         <OrderBlockPanel setup={setup} analysis={blockAnalysis} row={row} book={book} feedStatus={feedStatus}
-          historyStatus={historyStatus} formatPrice={money} formatTime={time} formatPercent={percent} />
+          historyStatus={historyStatus} breadth={breadth} averageRange={orderContext?.day === day ? orderContext?.averageRange : undefined}
+          formatPrice={money} formatTime={time} formatPercent={percent} />
         {row.priceSource === 'dailyClose'
           ? <p className="muted">Dhan daily close · {date(row.timestamp)}</p>
           : row.timestamp && <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>}
@@ -452,7 +466,7 @@ function App() {
         <AnalyticsSidebar rows={allRows} breadth={breadth} sectors={data?.sectors} benchmarks={data?.benchmarks} timestamp={data?.stockTimestamp || data?.timestamp} onSelect={setSelected} Chart={Chart} />
       </div>
 
-      {selected && <Detail key={selected.id} row={selected} onClose={closeDetail} />}
+      {selected && <Detail key={selected.id} row={selected} onClose={closeDetail} breadth={status === 'connected' ? breadth : null} />}
     </main>
   );
 }

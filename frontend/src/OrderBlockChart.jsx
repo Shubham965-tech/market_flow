@@ -26,7 +26,7 @@ export const OrderBlockChart = memo(function OrderBlockChart({
   const padding = Math.max((high - low) * .12, high * .0001, .01);
   const y = value => 7 + (high + padding - value) / (high - low + 2 * padding) * (HEIGHT - 29);
   const candleWidth = Math.min(22, (x(start + MINUTE) - LEFT) * .64);
-  const origin = block ? Math.max(LEFT, x(Date.parse(block.originAt)) - candleWidth / 2 - 3) : null;
+  const origin = block ? Math.max(LEFT, x(block.originStartMs ?? Date.parse(block.originAt)) - candleWidth / 2 - 3) : null;
   const levels = [
     { key: 'resistance', label: 'Resistance', value: plan?.side === 'buy' && targets.length ? null : resistance },
     { key: 'support', label: 'Support', value: plan?.side === 'sell' && targets.length ? null : support },
@@ -44,7 +44,7 @@ export const OrderBlockChart = memo(function OrderBlockChart({
   return (
     <figure className="order-block-chart">
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img"
-        aria-label={`${symbol} one-minute candlesticks${block ? ` with a ${block.side === 'buy' ? 'bullish' : 'bearish'} order block` : ''}`}>
+        aria-label={`${symbol} one-minute candlesticks${block ? ` with a ${block.side === 'buy' ? 'bullish' : 'bearish'} five-minute order block` : ''}`}>
         {levels.map(level => (
           <line key={level.key} className={`ob-guide ob-guide--${level.key}`}
             x1={LEFT} x2={RIGHT} y1={y(level.value)} y2={y(level.value)} />

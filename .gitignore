@@ -7,3 +7,4 @@ dist/
 .DS_Store
 
 backend/data_cache/
+dhan-token.json

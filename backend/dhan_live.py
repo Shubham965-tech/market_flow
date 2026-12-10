@@ -14,7 +14,6 @@ from history import epoch, thin
 from session import session_open
 from last_session import read_snapshot,write_snapshot,prefer_cache,last_session_day,snapshot_quote
 from identity import unique_rows, valid_isin
-from token_renewal import TokenRenewal, expires_at
 from universe import load_constituents, restrict_master, fingerprint
 
 ROOT=Path(__file__).resolve().parent
@@ -493,39 +492,8 @@ class Live:
         ws=websocket.create_connection(self.url(depth),timeout=10,sslopt={'context':tls()},enable_multithread=True)
         ws.settimeout(.1 if depth else 2)
         return ws
-    def renew_tokens(self, renewal):
-        while not self.stop.is_set():
-            remaining = expires_at(self.token) - time.time()
-            if remaining <= 0:
-                self.token_renewal_status = 'Token expired or expiry unavailable'
-                return
-            if remaining > 3600:
-                self.stop.wait(remaining - 3600)
-                continue
-            try:
-                replacement = renewal.renew(self.token, tls())
-            except (ValueError, OSError, AttributeError, HTTPReadError):
-                self.token_renewal_status = 'Renewal failed; retrying'
-                self.stop.wait(60)
-                continue
-            try:
-                renewal.save(replacement)
-            except OSError:
-                self.token_renewal_status = 'Renewed; could not save token to disk'
-            else:
-                self.token_renewal_status = 'Renewed'
-            self.token = replacement
-
     def start(self):
-        self.token_renewal_status = 'Disabled'
-        token_path = os.getenv('DHAN_TOKEN_FILE')
-        if token_path and self.client:
-            renewal = TokenRenewal(token_path, self.client)
-            self.token = renewal.restore(self.token)
-            self.token_renewal_status = 'Scheduled'
         if not self.token or not self.client or self.token=='your_access_token' or self.client=='your_client_id': self.stage='Credentials missing';self.error='Dhan credentials missing: set DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN in backend/.env';return
-        if token_path:
-            threading.Thread(target=self.renew_tokens, args=(renewal,), daemon=True).start()
         self.stage='Loading Dhan instrument master'
         threading.Thread(target=self.run,daemon=True).start()
     def run(self):
@@ -580,7 +548,6 @@ class Live:
         while not self.stop.is_set():
             ws=None; connected=False
             try:
-                connected_token = self.token
                 ws=self.connect()
                 subscribe(ws,[k for k in keys if k[0]=='NSE_EQ'],21 if os.getenv('DHAN_NSE_QUICK_BOOK','1')!='0' else 17)
                 subscribe(ws,[k for k in keys if k[0]=='BSE_EQ'],21)
@@ -588,7 +555,7 @@ class Live:
                 with self.lock:
                     self.connections+=1;self.socket_errors.pop(slot,None)
                 connected=True;last=time.monotonic()
-                while not self.stop.is_set() and self.token == connected_token:
+                while not self.stop.is_set():
                     try: opcode,raw=ws.recv_data(control_frame=True)
                     except websocket.WebSocketTimeoutException:
                         if time.monotonic()-last>45:raise RuntimeError('No WebSocket frames for 45s')
@@ -883,11 +850,10 @@ class Live:
             ws=None;active=set()
             try:
                 # One persistent connection, even before a stock is selected.
-                connected_token = self.token
                 ws=self.connect(True)
                 with self.lock:self.depth_connected=True;self.depth_status='Connected · awaiting depth packets'
                 last_sync=-1e9;last_warm=-1e9;last=time.monotonic()
-                while not self.stop.is_set() and self.token == connected_token:
+                while not self.stop.is_set():
                     now=time.monotonic()
                     if now-last_sync>=.1 or self.depth_wake.is_set():
                         changed=self.depth_wake.is_set();self.depth_wake.clear()

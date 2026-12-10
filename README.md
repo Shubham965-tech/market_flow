@@ -96,15 +96,3 @@ node --test tests/*.test.js
 ```
 
 Tests use synthetic fixtures only, not live prices. Live streaming and historical candles require an active Dhan market-data subscription and credentials. Keep the service private until data redistribution permissions and appropriate authentication are in place.
-
-## Automatic Dhan token renewal on Render
-
-Attach a persistent disk to the backend service (for example, at `/var/data`).
-Set `DHAN_TOKEN_FILE=/var/data/dhan-token.json` in Render and deploy the backend
-with your existing `DHAN_CLIENT_ID` and a still-valid `DHAN_ACCESS_TOKEN`
-generated in Dhan Web. The backend renews about an hour before expiry, saves
-the replacement in an owner-only file, and reconnects the Dhan streams.
-On startup it uses the later-expiring token for the configured client.
-Keep a single backend instance per Dhan account. The backend must be running
-before the token expires. If renewal is missed, seed it with a fresh Dhan Web
-token and restart. Check `tokenRenewal` at `/api/dhan/status`.

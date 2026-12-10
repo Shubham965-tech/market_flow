@@ -105,7 +105,7 @@ def health():
 
 @app.get('/api/dhan/status')
 def status():
-    return {**live.status(), 'tokenRenewal': getattr(live, 'token_renewal_status', 'Not started')}
+    return live.status()
 
 
 @app.get('/api/constituents')

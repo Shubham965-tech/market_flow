@@ -1,6 +1,6 @@
 # ProfNITT Market Flow V24 — Nifty 500, Dhan only
 
-Nifty 500 dashboard with live rankings, market depth, analytics and intraday order-block charts. Only official Nifty 500 NSE equity constituents are eligible for the bullish/bearish lists, breadth and stock scanners. Benchmarks and sector indices remain as context; their index returns are not calculated from the restricted stock universe.
+Nifty 500 dashboard with live rankings, market depth, analytics and one-minute order-block signals. Only official Nifty 500 NSE equity constituents are eligible for the bullish/bearish lists, breadth and stock scanners. Benchmarks and sector indices remain as context; their index returns are not calculated from the restricted stock universe.
 
 ## Setup (Mac/Linux)
 
@@ -68,16 +68,16 @@ Open http://127.0.0.1:5173. The backend listens on 127.0.0.1:3000. `python check
 
 ## Order-block chart
 
-The chart shows a dashed forming candle from the WebSocket trades received so far this minute. Order-block zones and invalidation use completed five-minute candles assembled from consecutive Dhan one-minute closes. The chart displays one-minute candles for retest timing.
+The chart shows a dashed forming candle from the WebSocket trades received so far this minute. Order-block levels and retest confirmation use completed Dhan candles.
 
-When a retest confirms, **Setup levels** shows the current qualifying price as the entry reference, the zone's far edge as invalidation, and up to two observed targets from completed five-minute session candles. Each ratio divides the distance from entry to that target by the distance from entry to invalidation. A candle-close invalidation can produce a different exit price.
+When a retest confirms, **Setup levels** shows the current qualifying price as the entry reference, the zone's far edge as invalidation, and up to two observed targets from completed session candles. Each ratio divides the distance from entry to that target by the distance from entry to invalidation. A candle-close invalidation can produce a different exit price.
 
-Open a stock from the movers grid or a scanner and look for **Order block**. The chart shows the zone and its invalidation level when available, using completed Dhan OHLC data for that listing and IST trading date.
+Open a stock from the movers grid or a scanner and look for **Order block**. The chart shows the zone and its invalidation level when available, using completed one-minute Dhan OHLC candles for that listing and IST trading date.
 
-- A bullish block uses the full range of the last down candle within the previous four five-minute candles. It requires an up candle that closes above the prior five five-minute highs with a body at least 1.25 times the average candle range over the prior ten five-minute candles. The bearish rule mirrors it.
-- A later completed one-minute candle must touch the zone, close back beyond the near edge, and finish in the outer third of its own range in the breakout direction. Setup levels are displayed for up to three completed candles including the retest, provided a recent quote is on the breakout side and within one zone width of that edge.
+- A bullish block uses the full range of the last down candle within the previous four minutes. It requires an up candle that closes above the prior five highs with a body at least 1.25 times the average candle range over the prior ten minutes. The bearish rule mirrors it.
+- A later completed candle must touch the zone, close back beyond the near edge, and finish in the outer third of its own range in the breakout direction. Setup levels are displayed for up to three completed candles including the retest, provided a recent quote is on the breakout side and within one zone width of that edge.
 - While a zone is near the current price, the card can corroborate it with a persistent Dhan bid in a bullish zone or ask in a bearish zone. The price level must rest inside the zone at twice the median visible quantity on that side, for at least three distinct fresh, uncrossed WebSocket snapshots spanning three seconds. Switching levels, an absent level, or stale depth resets the observation. The status describes observed resting orders, which can be cancelled. Candle-confirmed setups can still show levels when depth is unverified.
-- A completed five-minute close through the opposite edge invalidates the block. A zone expires 60 minutes after the breakout. Analysis requires 11 consecutive completed five-minute candles, so regular-session detection starts from 10:10 IST. The panel reports when missing candles, stale quotes, or a closed session prevent verification.
+- A completed close through the opposite edge invalidates the block. Unconfirmed zones expire after 60 candles. The panel reports when missing candles, stale quotes, or a closed session prevent verification.
 
 ## Company info
 

@@ -4,7 +4,7 @@ import { orderBlockPlan } from './order-blocks.js';
 import { MAX_DEPTH_AGE, retestDepthLevel, trackRetestDepth } from './order-block-depth.js';
 
 const descriptions = {
-  collecting: 'Collecting five-minute structure. Needs 11 completed five-minute candles.',
+  collecting: 'Analysis requires 11 consecutive completed candles.',
   delayed: 'Recent quote or candle data is delayed.',
   closed: 'Market closed.',
   unavailable: 'Candle history unavailable. Retrying.',
@@ -17,14 +17,14 @@ export function OrderBlockPanel({ setup, analysis, row, book, feedStatus, histor
   const { status } = setup;
   const block = setup.block || (status !== 'conflict' ? analysis.blocks.at(-1) : undefined);
   const text = status === 'confirmed'
-    ? `1 min retest confirmed at ${formatTime(setup.block.retestAt)} IST.`
+    ? `Retest confirmed at ${formatTime(setup.block.retestAt)} IST.`
     : descriptions[status === 'collecting' && historyStatus === 'unavailable' ? 'unavailable' : status];
   const priceTone = row.pct > 0 ? 'up' : row.pct < 0 ? 'down' : 'flat';
   const formingCandle = feedStatus === 'connected' && Date.parse(row.formingCandle?.t) > (analysis.latestMs ?? -Infinity)
     ? row.formingCandle : undefined;
   const confirmedBlock = status === 'confirmed' ? setup.block : null;
-  const plan = useMemo(() => orderBlockPlan(analysis.structureCandles, confirmedBlock, row.price),
-    [analysis.structureCandles, confirmedBlock, row.price]);
+  const plan = useMemo(() => orderBlockPlan(analysis.candles, confirmedBlock, row.price),
+    [analysis.candles, confirmedBlock, row.price]);
   const watchedBlock = feedStatus === 'connected' ? setup.block : undefined;
   const depth = useMemo(() => retestDepthLevel(book, watchedBlock, row.price), [book, watchedBlock, row.price]);
   const [tracked, setTracked] = useState(null);
@@ -46,7 +46,7 @@ export function OrderBlockPanel({ setup, analysis, row, book, feedStatus, histor
           </div>
         )}
       </div>
-      <h2 id="order-block-title">Order block <small>5 min zones · 1 min retests{formingCandle && ' · Current candle forming'}</small></h2>
+      <h2 id="order-block-title">Order block <small>1 min candles{formingCandle && ' · Current candle forming'}</small></h2>
       <OrderBlockChart candles={analysis.candles} formingCandle={formingCandle} block={block}
         symbol={row.symbol} price={row.price} tradeAt={row.timestamp} plan={plan}
         dailyClose={row.priceSource === 'dailyClose'} liveQuote={feedStatus === 'connected'}
@@ -60,7 +60,7 @@ export function OrderBlockPanel({ setup, analysis, row, book, feedStatus, histor
           <h3 id="ob-trade-plan-title">Setup levels</h3>
           <dl className="ob-metrics">
             <div><dt>Entry reference</dt><dd>₹{formatPrice(plan.entry)}</dd></div>
-            <div><dt>Invalidation</dt><dd>5 min close {plan.side === 'buy' ? 'below' : 'above'} ₹{formatPrice(plan.invalidation)}</dd></div>
+            <div><dt>Invalidation</dt><dd>Close {plan.side === 'buy' ? 'below' : 'above'} ₹{formatPrice(plan.invalidation)}</dd></div>
             {plan.targets.map(target => (
               <div key={target.label}>
                 <dt>Target {target.label}</dt>
@@ -72,7 +72,7 @@ export function OrderBlockPanel({ setup, analysis, row, book, feedStatus, histor
         </section>
       ) : block && (
         <dl className="order-block-invalidation">
-          <div><dt>Invalidation</dt><dd>5 min close {block.side === 'buy' ? 'below' : 'above'} ₹{formatPrice(block.side === 'buy' ? block.low : block.high)}</dd></div>
+          <div><dt>Invalidation</dt><dd>Close {block.side === 'buy' ? 'below' : 'above'} ₹{formatPrice(block.side === 'buy' ? block.low : block.high)}</dd></div>
         </dl>
       )}
     </section>

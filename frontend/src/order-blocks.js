@@ -1,10 +1,9 @@
 const MINUTE = 60_000;
-const STRUCTURE_INTERVAL = 5 * MINUTE;
 const PUBLICATION_GRACE = 3_000;
 const BASELINE_BARS = 10;
 const STRUCTURE_BARS = 5;
 const ORIGIN_BARS = 4;
-const MAX_BLOCK_AGE = 60 * MINUTE;
+const MAX_BLOCK_AGE = 60;
 const RETEST_BARS = 3;
 
 export function expectedCandleClose(nowMs) {
@@ -16,52 +15,38 @@ export function findOrderBlocks(history, day) {
   for (const candle of history) {
     const { t, kind, open, high, low, close } = candle;
     const ms = Date.parse(t);
-    if (kind !== 'minuteClose' || t?.slice(0, 10) !== day || !Number.isFinite(ms) || ms % MINUTE !== 0) continue;
+    if (kind !== 'minuteClose' || t?.slice(0, 10) !== day || !Number.isFinite(ms)) continue;
     if (![open, high, low, close].every(n => Number.isFinite(n) && n > 0)
         || low > Math.min(open, close) || high < Math.max(open, close)) continue;
     unique.set(ms, { ...candle, ms });
   }
   const bars = [...unique.values()].sort((a, b) => a.ms-b.ms);
-  const structureCandles = [];
   let blocks = [];
-  let minuteRun = 0;
-  let structureRun = 0;
+  let run = 0;
   for (let i = 0; i < bars.length; i++) {
-    const minute = bars[i];
-    const consecutive = i > 0 && minute.ms - bars[i - 1].ms === MINUTE;
-    minuteRun = consecutive ? minuteRun + 1 : 1;
-    if (!consecutive) {
-      blocks = [];
-      structureRun = 0;
-    }
-
-    let candle;
-    if (minuteRun >= 5 && minute.ms % STRUCTURE_INTERVAL === 0) {
-      const group = bars.slice(i - 4, i + 1);
-      candle = { ...minute, startMs: group[0].ms - MINUTE, open: group[0].open,
-        high: Math.max(...group.map(bar => bar.high)), low: Math.min(...group.map(bar => bar.low)) };
-      structureCandles.push(candle);
-      structureRun++;
-    }
-
-    blocks = blocks.filter(block => minute.ms - block.confirmedMs <= MAX_BLOCK_AGE
-      && (!candle || (block.side === 'buy' ? candle.close >= block.low : candle.close <= block.high)));
+    const candle = bars[i];
+    const consecutive = i > 0 && candle.ms-bars[i-1].ms === MINUTE;
+    run = consecutive ? run+1 : 1;
+    // An omitted minute could contain an invalidation or a retest.
+    if (!consecutive) blocks = [];
+    blocks = blocks.filter(block => i-block.confirmedIndex <= MAX_BLOCK_AGE
+      && (block.side === 'buy' ? candle.close >= block.low : candle.close <= block.high));
 
     for (const block of blocks) {
-      if (block.retestIndex != null || minute.low > block.high || minute.high < block.low) continue;
-      const third = (minute.high - minute.low) / 3;
+      if (block.retestIndex != null || candle.low > block.high || candle.high < block.low) continue;
+      const third = (candle.high - candle.low) / 3;
       const rejected = block.side === 'buy'
-        ? minute.close > block.high && minute.close > minute.open && minute.close >= minute.high - third
-        : minute.close < block.low && minute.close < minute.open && minute.close <= minute.low + third;
+        ? candle.close > block.high && candle.close > candle.open && candle.close >= candle.high - third
+        : candle.close < block.low && candle.close < candle.open && candle.close <= candle.low + third;
       if (rejected) {
         block.retestIndex = i;
-        block.retestAt = minute.t;
-        block.retestMs = minute.ms;
+        block.retestAt = candle.t;
+        block.retestMs = candle.ms;
       }
     }
 
-    if (!candle || structureRun <= BASELINE_BARS) continue;
-    const baseline = structureCandles.slice(-BASELINE_BARS - 1, -1);
+    if (run <= BASELINE_BARS) continue;
+    const baseline = bars.slice(i-BASELINE_BARS, i);
     const averageRange = baseline.reduce((sum, b) => sum+b.high-b.low, 0)/BASELINE_BARS;
     const body = candle.close-candle.open;
     if (averageRange <= 0 || Math.abs(body) < 1.25*averageRange) continue;
@@ -76,19 +61,18 @@ export function findOrderBlocks(history, day) {
     // A later leg from the same origin keeps the original retest and expiry.
     if (!blocks.some(block => block.side === side && block.originAt === origin.t)) {
       blocks.push({side, low: origin.low, high: origin.high, originAt: origin.t,
-        originStartMs: origin.startMs, confirmedAt: candle.t, confirmedMs: candle.ms});
+        confirmedAt: candle.t, confirmedIndex: i});
     }
   }
-  return { blocks, candles: bars, structureCandles, ready: structureRun > BASELINE_BARS,
-    latestMs: bars.at(-1)?.ms, latestIndex: bars.length - 1 };
+  return { blocks, candles: bars, ready: run > BASELINE_BARS, latestMs: bars.at(-1)?.ms, latestIndex: bars.length-1 };
 }
 
-function swingLevels(candles, interval = MINUTE) {
+function swingLevels(candles) {
   const swingHighs = [];
   const swingLows = [];
   for (let i = 2; i < candles.length - 2; i++) {
     const window = candles.slice(i - 2, i + 3);
-    if (window[4].ms - window[0].ms !== 4 * interval) continue;
+    if (window[4].ms - window[0].ms !== 4 * MINUTE) continue;
     const pivot = candles[i];
     const neighbors = [window[0], window[1], window[3], window[4]];
     if (neighbors.every(candle => candle.high < pivot.high)) swingHighs.push(pivot.high);
@@ -97,7 +81,7 @@ function swingLevels(candles, interval = MINUTE) {
   return { swingHighs, swingLows };
 }
 
-export function orderBlockPlan(candles, block, entry, interval = STRUCTURE_INTERVAL) {
+export function orderBlockPlan(candles, block, entry) {
   if (!block || !Number.isFinite(entry)) return null;
   const { side, low, high } = block;
   const buy = side === 'buy';
@@ -106,7 +90,7 @@ export function orderBlockPlan(candles, block, entry, interval = STRUCTURE_INTER
   const risk = direction * (entry - invalidation);
   if (risk <= 0 || (buy ? entry < high : entry > low)) return null;
 
-  const { swingHighs, swingLows } = swingLevels(candles, interval);
+  const { swingHighs, swingLows } = swingLevels(candles);
   const extreme = buy ? Math.max(...candles.map(bar => bar.high)) : Math.min(...candles.map(bar => bar.low));
   const candidates = [...new Set([...(buy ? swingHighs : swingLows), extreme])];
   const targets = candidates.filter(value => Number.isFinite(value) && direction * (value - entry) > 0)
@@ -126,7 +110,7 @@ export function orderBlockChartData(candles, block, quote, forming) {
   const last = current ?? completed;
   if (!last) return null;
 
-  const origin = block?.originStartMs ?? Date.parse(block?.originAt);
+  const origin = Date.parse(block?.originAt);
   const start = Math.min(last.ms - 35 * MINUTE, Number.isFinite(origin) ? origin - 2 * MINUTE : last.ms);
   const visible = candles.filter(candle => candle.ms >= start);
   const price = Number.isFinite(quote) && quote > 0 ? quote : last.close;

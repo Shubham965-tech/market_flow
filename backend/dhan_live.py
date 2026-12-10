@@ -52,7 +52,7 @@ def tls():
     return context
 
 def broadcast_interval():
-    return max(.05, min(1, float(os.getenv("NIFTY500_BROADCAST_SECONDS", "0.05"))))
+    return max(.02, min(1, float(os.getenv("NIFTY500_BROADCAST_SECONDS", "0.033"))))
 
 
 def parse_quote(data):
@@ -250,12 +250,16 @@ class Live:
         self.publish_wake = threading.Event()
         self.publish_interval = broadcast_interval()
         self.on_publish = None
+        self.stock_listeners = defaultdict(set)
         self.analytics_cache = {}
         self.mini_history_cache = {}
-    def mark_quote_changed(self):
+        self.history_snapshots = {}
+    def mark_quote_changed(self, key=None):
         # Called with the feed lock held.
         self.packet_revision += 1
         self.publish_wake.set()
+        for notify in self.stock_listeners.get(key, ()):
+            notify()
     def restore_cache(self):
         with self.lock:
             self.cached=read_snapshot(self.cache_path);self.cache_started=True
@@ -415,22 +419,17 @@ class Live:
             self.rest_books[key]={**depth,'bidTime':now,'askTime':now,'levels':5,'source':'rest','unchanged':unchanged,'disconnected':False}
             self.book_recovery_checks+=1
 
-    def book_resubscribe_due(self,keys,deep=False):
-        """Called by the owner socket thread only. Retry focused instruments, bounded to once/minute."""
+    def depth_resubscribe_due(self,keys):
+        """Retry focused 20-level books at most once per minute on the depth socket."""
         if not session_open():return []
         now=time.time();mono=time.monotonic();out=[]
         with self.lock:
             for k in keys:
                 if mono-self.focused.get(k,-1e9)>=15:continue
-                b=self.books.get(k) if deep or k[0]=='BSE_EQ' else self.quick_books.get(k)
-                tag=(k,deep)
-                if mono-self.book_resub_attempts.get(tag,-1e9)<60:continue
+                b=self.books.get(k)
+                if mono-self.book_resub_attempts.get(k,-1e9)<60:continue
                 if book_coherent(b) and not b.get('disconnected') and now-book_stamp(b)<30:continue
-                rest=self.rest_books.get(k)
-                # A matching recent independent snapshot confirms the visible top five,
-                # so unchanged books don't cause unnecessary subscription churn.
-                if not deep and book_coherent(b) and not b.get('disconnected') and book_coherent(rest) and now-book_stamp(rest)<15 and book_signature(b)==book_signature(rest):continue
-                self.book_resub_attempts[tag]=mono;out.append(k)
+                self.book_resub_attempts[k]=mono;out.append(k)
             self.book_resubscriptions+=len(out)
         return out
 
@@ -453,17 +452,18 @@ class Live:
                     # Do not let a REST snapshot overwrite a newer/equal live trade.
                     if q['tradeTime']==old.get('tradeTime',0):
                         if not old.get('previousClose') or old.get('previousCloseSource') == 'dailyClose':
-                            old.update(previousClose=q['previousClose'],previousCloseSource='restNetChange');self.prev_close_days[key]=day;self.mark_quote_changed()
+                            old.update(previousClose=q['previousClose'],previousCloseSource='restNetChange');self.prev_close_days[key]=day;self.mark_quote_changed(key)
                         continue
                     if self.day!=day:
                         self.day=day;self.hist.clear();self.quotes={k:{'previousClose':v['previousClose'],'previousCloseSource':v.get('previousCloseSource','code6')} for k,v in self.quotes.items() if 'previousClose' in v and self.prev_close_days.get(k)==day};old=self.quotes.get(key,{})
                     if old.get('previousClose') and old.get('previousCloseSource') != 'dailyClose' and self.prev_close_days.get(key)==day:
                         q.update(previousClose=old['previousClose'],previousCloseSource=old.get('previousCloseSource','code6'))
                     old.pop('priceSource', None)
+                    q['quoteReceivedAt'] = round(now * 1000)
                     self.quotes[key]={**old,**q};self.prev_close_days[key]=day
                     h=self.hist[key];point=dict(t=datetime.fromtimestamp(q['tradeTime'],IST).isoformat(),price=q['price'],volume=q.get('volume'))
                     if not h or h[-1]['t']<point['t']:h.append(point)
-                    self.mark_quote_changed();self.recovery_updates+=1
+                    self.mark_quote_changed(key);self.recovery_updates+=1
             self.recovery_status='Dhan quote check completed'
         except Exception as e:self.recovery_status=safe_error('Dhan quote check',e)
 
@@ -554,16 +554,8 @@ class Live:
                 subscribe(ws,[k for k in keys if k[0]=='IDX_I'],15)
                 with self.lock:
                     self.connections+=1;self.socket_errors.pop(slot,None)
-                    for k in keys_set:
-                        if k[0]!='IDX_I':self.book_resub_attempts[(k,False)]=time.monotonic()
-                connected=True;last=time.monotonic();last_retry=last
+                connected=True;last=time.monotonic()
                 while not self.stop.is_set():
-                    if time.monotonic()-last_retry>=2:
-                        last_retry=time.monotonic()
-                        with self.lock: focused_keys=[k for k in self.focused if k in keys_set and (k[0]=='BSE_EQ' or (k[0]=='NSE_EQ' and os.getenv('DHAN_NSE_QUICK_BOOK','1')!='0'))]
-                        retry=self.book_resubscribe_due(focused_keys)
-                        if retry:
-                            subscribe(ws,retry,22);subscribe(ws,retry,21)
                     try: opcode,raw=ws.recv_data(control_frame=True)
                     except websocket.WebSocketTimeoutException:
                         if time.monotonic()-last>45:raise RuntimeError('No WebSocket frames for 45s')
@@ -612,9 +604,15 @@ class Live:
             if 'previousClose' in fields:
                 self.prev_close_days[key]=datetime.fromtimestamp(now,IST).date();self.previous_close_packets+=1
                 fields={**fields,'previousCloseSource':'code6'}
+            source_changed = False
             if 'price' in fields:
                 p=fields['price'];t=fields['tradeTime']
-                if not math.isfinite(p) or p<=0 or not t or t<q.get('tradeTime',0) or t>now+60:return
+                previous_trade = q.get('tradeTime', 0)
+                volume = fields.get('volume')
+                if not math.isfinite(p) or p<=0 or not t or t<previous_trade or t>now+60:return
+                # Full packets report cumulative session volume. A lower value in the
+                # same exchange second is older, including after REST recovery.
+                if t == previous_trade and volume is not None and volume < (q.get('volume') or 0):return
                 # Trade timestamp is per broker packet; record arrival separately.
                 traded = datetime.fromtimestamp(t, IST)
                 day = traded.date()
@@ -623,7 +621,11 @@ class Live:
                     self.day=day;self.hist.clear();self.quotes={k:{'previousClose':v['previousClose'],'previousCloseSource':v.get('previousCloseSource','code6')} for k,v in self.quotes.items() if 'previousClose' in v and self.prev_close_days.get(k)==day};q=self.quotes.setdefault(key,{})
                     self.forming_candles.clear()
                 if day!=self.day:return
-                if key[0] in ('NSE_EQ', 'BSE_EQ') and -2 <= now-t <= 60:
+                new_price = t != q.get('tradeTime') or p != q.get('price')
+                new_trade = new_price or fields.get('volume', q.get('volume')) != q.get('volume')
+                if new_price:
+                    fields['quoteReceivedAt'] = round(now * 1000)
+                if new_trade and key[0] in ('NSE_EQ', 'BSE_EQ') and -2 <= now-t <= 60:
                     minute = int(t) // 60
                     candle = self.forming_candles.get(key)
                     if candle and candle[0] == minute:
@@ -631,7 +633,7 @@ class Live:
                         self.forming_candles[key] = (minute, opened, max(high, p), min(low, p), p)
                     elif session_open(traded):
                         self.forming_candles[key] = (minute, p, p, p, p)
-                q.pop('priceSource', None)
+                source_changed = q.pop('priceSource', None) is not None
                 if not q.get('previousClose') and self.cached:
                     cached_data=self.cached['data']
                     if cached_data['stockTimestamp'][:10]==str(day):
@@ -649,18 +651,19 @@ class Live:
                 self.received+=1;self.last_received=now;self.stage='Receiving Dhan market packets'
                 if key[0]=='IDX_I':self.index_packets+=1;self.last_index_received=now
                 else:self.stock_packets+=1;self.last_stock_received=now
-                lag=now-t
-                if 0<=lag<86400:self.lags.append(lag*1000)
-                h=self.hist[key];point=dict(t=datetime.fromtimestamp(t,IST).isoformat(),price=p,volume=fields.get('volume',q.get('volume')))
-                if h and int(epoch(h[-1]['t']))//10==t//10:
-                    if h[-1] != point:
-                        h[-1] = point
-                elif not h or h[-1]['t']<point['t']:h.append(point)
+                if new_trade:
+                    lag=now-t
+                    if key[0] != 'IDX_I' and 0<=lag<86400:self.lags.append(lag*1000)
+                    h=self.hist[key];point=dict(t=traded.isoformat(),price=p,volume=fields.get('volume',q.get('volume')))
+                    if h and int(epoch(h[-1]['t']))//10==t//10:
+                        if h[-1] != point:
+                            h[-1] = point
+                    elif not h or h[-1]['t']<point['t']:h.append(point)
             changes = {k:v for k,v in fields.items()
                        if (not isinstance(v,float) or math.isfinite(v)) and q.get(k) != v}
-            if changes:
+            if changes or source_changed:
                 q.update(changes)
-                self.mark_quote_changed()
+                self.mark_quote_changed(key)
     def publish_loop(self):
         # Wake on quote changes and coalesce bursts at a bounded cadence.
         next_run = 0
@@ -685,7 +688,12 @@ class Live:
     def publish(self):
         with self.lock:
             quotes={k:v.copy() for k,v in self.quotes.items()}
-            histories={k:list(v) for k,v in self.hist.items()}
+            histories = {}
+            for key, history in self.hist.items():
+                if not history:
+                    continue
+                previous = self.history_snapshots.get(key)
+                histories[key] = previous if previous and previous[-1] is history[-1] else list(history)
             master=self.master;day=self.day
         if session_open():
             quotes = {key: q for key, q in quotes.items() if q.get('priceSource') != 'dailyClose'}
@@ -746,6 +754,7 @@ class Live:
         with self.lock:
             if self.day != day:
                 return
+            self.history_snapshots = histories
             self.analytics_cache = analytics_cache
             self.mini_history_cache = mini_history_cache
             self.data = new_data
@@ -858,13 +867,13 @@ class Live:
                             for k in removed:
                                 if k in self.books:self.books[k]['disconnected']=True
                             self.depth_active=set(wanted)
-                            for k in added:self.book_resub_attempts[(k,True)]=now
+                            for k in added:self.book_resub_attempts[k]=now
                             # Bound the NSE cache while retaining recently viewed snapshots.
                             old=[k for k in self.books if k[0]=='NSE_EQ' and k not in wanted]
                             old.sort(key=lambda k:max(self.books[k].get('bidTime',0),self.books[k].get('askTime',0)),reverse=True)
                             for k in old[150:]:self.books.pop(k,None)
                         active=wanted;last_sync=now
-                        retry=self.book_resubscribe_due(active-added,deep=True)
+                        retry=self.depth_resubscribe_due(active-added)
                         if retry:
                             subscribe(ws,retry,25)
                             with self.lock:

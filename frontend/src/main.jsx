@@ -4,7 +4,7 @@ import './style.css';
 import { sortSectors, observedPoints, smoothPath, mergeSessionHistory, rankMovers, nearestPointIndex } from './chart-utils.js';
 import { OrderBook } from './OrderBook.jsx';
 import { connectStream } from './stream.js';
-import { applyMarketFrame } from './market-state.js';
+import { applyMarketFrame, applyStockFrame } from './market-state.js';
 import { expectedCandleClose, findOrderBlocks, orderBlockSetup } from './order-blocks.js';
 import { OrderBlockPanel } from './OrderBlockPanel.jsx';
 import { CompanyInfo } from './CompanyInfo.jsx';
@@ -13,8 +13,10 @@ import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
 import logoUrl from './assets/profnitt-logo.webp';
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-const money = x => x == null ? '—' : Number(x).toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
-const count = x => x == null ? '—' : Number(x).toLocaleString('en-IN');
+const moneyFormatter = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+const countFormatter = new Intl.NumberFormat('en-IN');
+const money = x => x == null ? '—' : moneyFormatter.format(x);
+const count = x => x == null ? '—' : countFormatter.format(x);
 const percent = x => x == null ? '—' : `${x > 0 ? '+' : ''}${Number(x).toFixed(2)}%`;
 const timeFormatter = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const time = x => x ? timeFormatter.format(new Date(x)) : '—';
@@ -226,7 +228,14 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
   useEffect(()=>{
     if (!initialRow.securityId) return;
     setDetail(null);
-    const stream=connectStream(API,`/ws/stock?segment=${encodeURIComponent(initialRow.exchangeSegment)}&id=${initialRow.securityId}`,setDetail,setDetailConnection);
+    let previous = null;
+    const stream=connectStream(API,`/ws/stock?segment=${encodeURIComponent(initialRow.exchangeSegment)}&id=${initialRow.securityId}&compact=1`,frame=>{
+      previous = applyStockFrame(previous, frame);
+      setDetail(previous);
+    },state=>{
+      if (state === 'connecting') previous = null;
+      setDetailConnection(state);
+    });
     return ()=>stream.close();
   },[initialRow.exchangeSegment,initialRow.securityId]);
   const row=detail?.row||initialRow;
@@ -340,21 +349,30 @@ function App() {
   const [selected, setSelected] = useState(null);
   const [reduced, setReduced] = useState(false);
   const streamRef=useRef(null);
+  const rowsRef=useRef([]);
   const [transport,setTransport]=useState('connecting');
   const closeDetail=useCallback(()=>setSelected(null),[]);
+  const openFromDirectory=useCallback(stock=>setSelected(rowsRef.current.find(row=>row.id===stock.id)||stock),[]);
   useEffect(()=>{
-    let previous=null;
+    let previous=null, paint=0;
     const stream=connectStream(API,'/ws/market?delta=1&compact=1',frame=>{
       previous=applyMarketFrame(previous,frame);
-      setResponse(previous);
-      setErr('');
+      if (!paint) paint=requestAnimationFrame(()=>{
+        paint=0;
+        setResponse(previous);
+      });
     },(state,detail)=>{
       setTransport(state);
-      if(state==='connecting')previous=null;
+      if(state==='connecting'){
+        previous=null;
+        cancelAnimationFrame(paint);
+        paint=0;
+      }
+      if(state==='open')setErr('');
       if(state==='disconnected')setErr(detail||'Browser WebSocket disconnected; reconnecting…');
     });
     streamRef.current=stream;
-    return ()=>{stream.close();streamRef.current=null;};
+    return ()=>{cancelAnimationFrame(paint);stream.close();streamRef.current=null;};
   },[]);
   useEffect(()=>{if(transport==='open')streamRef.current?.send(`sort:${sort}`)},[transport,sort]);
   const data = response?.data;
@@ -367,10 +385,10 @@ function App() {
   const advances = useMemo(() => data?.advances || [], [data?.advances]);
   const declines = useMemo(() => data?.declines || [], [data?.declines]);
   const allRows = useMemo(() => [...advances, ...declines], [advances, declines]);
+  rowsRef.current=allRows;
 
   const up = useMemo(() => rankMovers(advances,'up',18,sort), [advances,sort]);
   const down = useMemo(() => rankMovers(declines,'down',18,sort), [declines,sort]);
-  const current = selected ? allRows.find(r => r.id === selected.id) || selected : null;
 
   const total = breadth.Total || 0;
 
@@ -402,7 +420,7 @@ function App() {
         <div className="controls"><label>RANK BY <select aria-label="Rank stocks by" value={sort} onChange={e=>setSort(e.target.value)}><option value="pct">Change %</option><option value="value">Traded value</option><option value="volume">Volume</option></select></label></div>
       </div>
 
-      <StockDirectory api={API} onSelect={setSelected} />
+      <StockDirectory api={API} onSelect={openFromDirectory} />
 
       {(!data?.breadth?.Total && (err || response?.error || status==='waiting' || status==='closed')) && (
         <div className="notice" title={response?.error || err || response?.stream?.stage}>{status==='closed'?'Market closed · waiting for last session':err||response?.error?(response?.error?.startsWith('Nifty 500 setup failed')?'Nifty 500 setup unavailable · see backend status':'Market data unavailable'):'Connecting to market data…'}</div>
@@ -423,7 +441,7 @@ function App() {
           {response?.indicesError && <small className="sector-note">Sector data delayed</small>}
         </aside>
 
-        <Flow active={!!data} positive={breadth.Advances || 0} negative={breadth.Declines || 0} reduced={reduced} />
+        <Flow active={!!data} positive={breadth.Advances > 0} negative={breadth.Declines > 0} reduced={reduced} />
 
         <div className="groups">
           <Group side="up" rows={up} onClick={setSelected} sort={sort} />
@@ -434,7 +452,7 @@ function App() {
         <AnalyticsSidebar rows={allRows} breadth={breadth} sectors={data?.sectors} benchmarks={data?.benchmarks} timestamp={data?.stockTimestamp || data?.timestamp} onSelect={setSelected} Chart={Chart} />
       </div>
 
-      {current && <Detail key={current.id} row={current} onClose={closeDetail} />}
+      {selected && <Detail key={selected.id} row={selected} onClose={closeDetail} />}
     </main>
   );
 }

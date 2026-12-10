@@ -76,6 +76,43 @@ class StreamTest(unittest.TestCase):
                 self.assertNotIn('history', quote['fields'])
                 self.assertEqual(quote['historyTail'][1][-1]['price'], 101.5)
 
+    def test_stock_stream_sends_same_second_trades_without_republishing_market(self):
+        self.seed()
+        key = ('NSE_EQ', 1333)
+        with patch.object(self.live, 'start'), TestClient(server.app) as client:
+            with client.websocket_connect('/ws/stock?segment=NSE_EQ&id=1333&compact=1') as ws:
+                initial = ws.receive_json()
+                self.assertEqual(initial['type'], 'snapshot')
+                trade_time = initial['row']['tradeTime']
+                revision = self.live.rev
+                self.assertTrue(self.live.stock_listeners[key])
+                self.live.ingest(key, dict(price=101.5, tradeTime=trade_time, volume=50100))
+                updated = ws.receive_json()
+                self.assertEqual(updated['type'], 'delta')
+                self.assertNotIn('book', updated)
+                self.assertEqual(updated['rowPatch']['fields']['price'], 101.5)
+                self.assertNotIn('history', updated['rowPatch']['fields'])
+                self.assertEqual(updated['rowPatch']['historyTail'][1][-1]['price'], 101.5)
+                self.assertEqual(self.live.rev, revision)
+
+                # The same exchange second can contain both recent and delayed trades.
+                self.live.ingest(key, dict(price=99, tradeTime=trade_time, volume=50050))
+                self.assertEqual(self.live.stock(*key)['price'], 101.5)
+                ws.send_text('refresh')
+                self.assertEqual(ws.receive_json()['type'], 'snapshot')
+
+    def test_depth_only_packet_does_not_advance_trade_receipt(self):
+        self.seed()
+        key = ('NSE_EQ', 1333)
+        row = self.live.stock(*key)
+        samples = len(self.live.lags)
+        with patch('dhan_live.time.time', return_value=row['tradeTime'] + 1):
+            self.live.ingest(key, dict(price=row['price'], tradeTime=row['tradeTime'], volume=row['volume'],
+                                       depth5={'bids': [], 'asks': []}))
+        self.assertEqual(self.live.stock(*key)['quoteReceivedAt'], row['quoteReceivedAt'])
+        self.assertEqual(len(self.live.lags), samples)
+        self.assertIn(key, self.live.quick_books)
+
     def test_subscription_and_errors(self):
         class WS:
             def __init__(self):self.messages=[]

@@ -1,5 +1,25 @@
 const groups = ['advances', 'declines'];
 
+function applyRowPatch(old, { fields, removed, historyTail }) {
+  const row = { ...old, ...fields };
+  for (const field of removed || []) delete row[field];
+  if (historyTail) {
+    const [prefix, tail] = historyTail;
+    row.history = [...old.history.slice(0, prefix), ...tail];
+  }
+  return row;
+}
+
+export function applyStockFrame(previous, frame) {
+  if (frame.type !== 'delta') return frame;
+  if (!previous) throw new Error('Stock update arrived before its snapshot');
+  const { rowPatch, book, bookAgeSeconds, status } = frame;
+  if (rowPatch && previous.row?.id !== rowPatch.id) throw new Error('Stock patch references a different row');
+  if (!rowPatch && !book && bookAgeSeconds === undefined && previous.status === status) return previous;
+  const depth = bookAgeSeconds === undefined ? previous.book : { ...previous.book, ageSeconds: bookAgeSeconds };
+  return { row: rowPatch ? applyRowPatch(previous.row, rowPatch) : previous.row, book: book || depth, status };
+}
+
 export function applyMarketFrame(previous, frame) {
   if (frame.type !== 'delta') return frame;
   if (!previous?.data) throw new Error('Market update arrived before its snapshot');
@@ -15,16 +35,10 @@ export function applyMarketFrame(previous, frame) {
         updates.set(row.id, old && !Object.hasOwn(row, 'history')
           ? { ...row, history: old.history } : row);
       }
-      for (const { id, fields: changes, removed, historyTail } of rowPatches || []) {
-        const old = oldRows.get(id);
+      for (const patch of rowPatches || []) {
+        const old = oldRows.get(patch.id);
         if (!old) throw new Error('Market patch references a missing row');
-        const row = { ...old, ...changes };
-        for (const name of removed || []) delete row[name];
-        if (historyTail) {
-          const [prefix, tail] = historyTail;
-          row.history = [...old.history.slice(0, prefix), ...tail];
-        }
-        updates.set(id, row);
+        updates.set(patch.id, applyRowPatch(old, patch));
       }
       for (const group of groups) {
         if (!frame.data[group] && !data[group].some(row => updates.has(row.id))) continue;

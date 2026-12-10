@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyMarketFrame} from '../src/market-state.js';
+import {applyMarketFrame, applyStockFrame} from '../src/market-state.js';
 
 test('market patches preserve unchanged identities and handle mover reordering and removal', () => {
   const history = [{price:10,t:'2026-12-04T09:16:00+05:30'}];
@@ -32,4 +32,23 @@ test('field patches update price and history on rows that move between groups', 
   assert.deepEqual(next.data.declines, [{ id: 'A', symbol: 'ABC', price: 99, history: [first, { t: 'last', price: 99 }] }]);
   assert.strictEqual(next.data.declines[0].history[0], first);
   assert.equal(before.data.advances[0].price, 105);
+});
+
+test('stock quotes update independently of depth and keep stable history on book-only frames', () => {
+  const history = [{ t: '09:16', price: 100 }];
+  const book = { status: 'updated', ageSeconds: 0 };
+  const initial = { type: 'snapshot', status: 'connected', row: { id: 'A', price: 100, history }, book };
+  const trade = { type: 'delta', status: 'connected', rowPatch: { id: 'A', fields: { price: 101 },
+    historyTail: [1, [{ t: '09:17', price: 101 }]] } };
+  const next = applyStockFrame(initial, trade);
+  assert.equal(next.row.price, 101);
+  assert.equal(next.row.history.at(-1).price, 101);
+  assert.strictEqual(next.book, book);
+  assert.strictEqual(initial.row.history, history);
+  const age = applyStockFrame(next, { type: 'delta', status: 'connected', bookAgeSeconds: 2 });
+  assert.strictEqual(age.row, next.row);
+  assert.equal(age.book.ageSeconds, 2);
+  assert.strictEqual(applyStockFrame(age, { type: 'delta', status: 'connected' }), age);
+  assert.throws(() => applyStockFrame(null, trade));
+  assert.throws(() => applyStockFrame({ ...initial, row: null }, trade));
 });

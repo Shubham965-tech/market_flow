@@ -21,6 +21,7 @@ ORIGINS = {x.strip() for x in os.getenv(
     'CORS_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173'
 ).split(',') if x.strip()}
 HEARTBEAT = 2
+STOCK_BOOK_INTERVAL = .1
 
 
 class MarketPulse:
@@ -254,6 +255,22 @@ def encode_market_delta(body, previous, *, compact=False):
     return encode_json({**body, 'type': 'delta', 'data': patch})
 
 
+def encode_stock_delta(body, previous):
+    row = body['row']
+    old = previous['row'] if previous else None
+    if previous is None or (row is None) != (old is None):
+        return encode_json({**body, 'type': 'snapshot'})
+    patch = {'type': 'delta', 'status': body['status']}
+    if row != old:
+        patch['rowPatch'] = market_row_patch(row, old)
+    book, old_book = body['book'], previous['book']
+    if any(book.get(k) != old_book.get(k) for k in book.keys() | old_book.keys() if k != 'ageSeconds'):
+        patch['book'] = book
+    elif book.get('ageSeconds') != old_book.get('ageSeconds'):
+        patch['bookAgeSeconds'] = book.get('ageSeconds')
+    return encode_json(patch)
+
+
 @app.websocket('/ws/market')
 async def market_stream(ws: WebSocket, delta: bool = False, compact: bool = False):
     if not await authorized(ws):
@@ -278,25 +295,55 @@ async def market_stream(ws: WebSocket, delta: bool = False, compact: bool = Fals
 
 
 @app.websocket('/ws/stock')
-async def stock_stream(ws: WebSocket, segment: str, id: int):
+async def stock_stream(ws: WebSocket, segment: str, id: int, compact: bool = False):
     if not await authorized(ws):
         return
     if segment not in ('NSE_EQ', 'BSE_EQ'):
         await ws.close(code=1008)
         return
 
+    feed = live
+    key = (segment, id)
+    loop = asyncio.get_running_loop()
+    pulse = MarketPulse()
+    book = {}
+    next_book = 0
+
+    def notify():
+        loop.call_soon_threadsafe(pulse.notify)
+
+    def on_message(text):
+        nonlocal next_book
+        if text == 'refresh':
+            next_book = 0
+
     def build():
-        with live.lock:
-            live.focus_stock((segment, id))
-            row = live.stock(segment, id)
-            book = live.request_depth(id, segment)
-            status = live.stock_status((segment, id), row)
+        nonlocal book, next_book
+        with feed.lock:
+            now = time.monotonic()
+            if now >= next_book:
+                feed.focus_stock(key)
+                book = feed.request_depth(id, segment)
+                next_book = now + STOCK_BOOK_INTERVAL
+            row = feed.stock(segment, id)
+            status = feed.stock_status(key, row)
         body = {'row': row, 'book': book, 'status': status}
         # Age alone can ride the heartbeat. Compare levels as data, without stringifying.
         marker = (row, status, {k:v for k,v in book.items() if k != 'ageSeconds'})
         return body, marker
 
-    await stream_loop(ws, build, lambda body, _: encode_json(body))
+    with feed.lock:
+        feed.stock_listeners[key].add(notify)
+    try:
+        encode = encode_stock_delta if compact else lambda body, _: encode_json(body)
+        await stream_loop(ws, build, encode, interval=STOCK_BOOK_INTERVAL,
+                          change_event=lambda: pulse.event, on_message=on_message)
+    finally:
+        with feed.lock:
+            listeners = feed.stock_listeners[key]
+            listeners.discard(notify)
+            if not listeners:
+                del feed.stock_listeners[key]
 
 
 if __name__ == '__main__':

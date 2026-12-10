@@ -34,7 +34,6 @@ class BookRecoveryTests(unittest.TestCase):
     def test_unchanged_book_confirmed_independently(self):
         self.wsbook(self.b,self.now-30);self.l.recover_book(self.b,self.raw(),self.now-1,self.now)
         book=self.l.request_depth(2,'BSE_EQ');self.assertEqual(book['status'],'quiet');self.assertEqual(book['levels'],5);self.assertEqual(self.l.books[self.b]['bidTime'],self.now-30)
-        self.l.focus_stock(self.b);self.assertEqual(self.l.book_resubscribe_due([self.b]),[])
     def test_rest_cannot_override_newer_ws_book(self):
         self.wsbook(self.b,self.now,raw=self.raw(99,100));self.l.recover_book(self.b,self.raw(),self.now-1,self.now)
         self.assertNotIn(self.b,self.l.rest_books);self.assertEqual(self.l.request_depth(2,'BSE_EQ')['bids'][0]['price'],99)
@@ -43,10 +42,12 @@ class BookRecoveryTests(unittest.TestCase):
         book=self.l.request_depth(1);self.assertEqual(book['levels'],5);self.assertEqual(book['bids'][0]['price'],98)
         self.wsbook(self.n,self.now,20);self.assertEqual(self.l.request_depth(1)['levels'],20)
     def test_resubscription_cooldown_and_focus(self):
-        self.wsbook(self.n,self.now-40,20);self.wsbook(self.b,self.now-40)
-        self.l.focus_stock(self.n);self.assertEqual(self.l.book_resubscribe_due([self.n],True),[self.n]);self.assertEqual(self.l.book_resubscribe_due([self.n],True),[])
-        self.assertEqual(self.l.book_resubscribe_due([self.b]),[]);self.l.focus_stock(self.b);self.assertEqual(self.l.book_resubscribe_due([self.b]),[self.b]);self.assertEqual(self.l.book_resubscribe_due([self.b]),[])
-        with patch('dhan_live.session_open',return_value=False):self.assertEqual(self.l.book_resubscribe_due([self.n,self.b]),[])
+        self.wsbook(self.n,self.now-40,20)
+        self.assertEqual(self.l.depth_resubscribe_due([self.n]),[])
+        self.l.focus_stock(self.n)
+        self.assertEqual(self.l.depth_resubscribe_due([self.n]),[self.n])
+        self.assertEqual(self.l.depth_resubscribe_due([self.n]),[])
+        with patch('dhan_live.session_open',return_value=False):self.assertEqual(self.l.depth_resubscribe_due([self.n]),[])
     def test_failed_recovery_keeps_old_book_delayed(self):
         self.wsbook(self.b,self.now-40)
         with patch.object(self.l,'rest_quotes',side_effect=OSError):self.l.recover_quotes([self.b])

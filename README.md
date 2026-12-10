@@ -14,7 +14,7 @@ python -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Enter your fresh `DHAN_CLIENT_ID` and `DHAN_ACCESS_TOKEN` in `backend/.env`. If upgrading, copy your existing `.env` and set `NIFTY500_BROADCAST_SECONDS=0.05` to use the new default. You can copy the old `backend/data_cache/` to reuse the Dhan instrument master; The backend ignores the old all-market session snapshot. Do not commit credentials or caches. No credentials are bundled.
+Enter your fresh `DHAN_CLIENT_ID` and `DHAN_ACCESS_TOKEN` in `backend/.env`. If upgrading, copy your existing `.env` and set `NIFTY500_BROADCAST_SECONDS=0.033` to use the new default. You can copy the old `backend/data_cache/` to reuse the Dhan instrument master. The backend ignores the old all-market session snapshot. Do not commit credentials or caches. No credentials are bundled.
 
 ### Nifty 500 membership
 
@@ -55,16 +55,16 @@ Open http://127.0.0.1:5173. The backend listens on 127.0.0.1:3000. `python check
 
 ## Data and latency
 
-- One shared Dhan market WebSocket, using Full mode 21 for eligible NSE equities and ticker mode 15 for the matched indices. Batches are limited to 100 instruments. Previous-close packets (code 6) are preferred; the existing intraday quote-close fallback and REST net-change recovery remain. Validate field semantics with your account.
+- One shared Dhan v2 market WebSocket uses Full mode request code 21 for eligible NSE equities and Ticker mode 15 for the matched indices. Subscription batches contain at most 100 instruments. The backend decodes the little-endian binary feed, responds to Dhan pings through the WebSocket library, and resubscribes after a connection loss. Individual equity subscriptions stay active while depth recovery runs. Previous-close packets (code 6) are preferred, with the existing intraday quote-close and REST net-change fallbacks.
 - One persistent NSE 20-level depth connection. Quick five-level books arrive in the equity Full packets by default. The depth worker warms up to 18 movers per side based on the selected ranking and prioritizes the currently opened stock. Cached books and rate-limited Dhan REST recovery remain. No BSE equity subscriptions in this version.
-- Changed quotes wake the ranking worker immediately. The worker coalesces bursts to one run every 50 ms by default and reuses analytics and mini-charts for unchanged symbols. Set `NIFTY500_BROADCAST_SECONDS=0.05` in an existing `.env` to adopt the new default.
-- Ranking publications wake market WebSockets directly. The dashboard requests `/ws/market?delta=1&compact=1` for an initial snapshot followed by field changes and changed sparkline samples. Full snapshots and the original delta format are still available. The selected-stock stream checks for updates every 50 ms. JSON encoding runs off the async event loop.
+- Changed quotes wake the ranking worker immediately. It coalesces bursts at a 33 ms cadence by default and reuses history snapshots, analytics, and mini-charts for unchanged stocks. Ranking publications wake `/ws/market?delta=1&compact=1` directly. The dashboard applies every delta in order and renders the latest state on the next animation frame.
+- Selected-stock quotes wake `/ws/stock?compact=1` directly, independently of the ranking worker. An initial snapshot is followed by changed quote fields and the changed part of the price history. Stock depth refreshes on a separate 100 ms cadence. The default non-compact stock stream and legacy market formats are available.
 - Concurrent requests for the same instrument and day share a Dhan candle fetch. The stock detail refreshes around minute boundaries so newly completed candles can be evaluated promptly. Broker publication and network timing still affect when the data arrives.
 - A single startup Dhan quote request seeds eligible equities during trading (after-hours bootstrap also includes the index IDs). It runs concurrently with streaming. The recovery worker retries missing prior closes/quotes and stale books within the existing shared REST rate limit; newer WebSocket data is protected.
 - Full-market scans and subscriptions are eliminated. Each equity is ranked in its positive/negative group using Change %, Traded value or Volume. Only leading rows needed by ranking modes/scanners are transmitted with mini-chart histories. Breadth counts only rankable constituents, not every member irrespective of quote availability.
 - Market status uses the regular IST session, configured 2026 closures and optional `MARKET_HOLIDAYS`/`MARKET_SPECIAL_SESSIONS` overrides. Session snapshots are saved to `data_cache/dhan_nifty500_last_session.json`; membership fingerprints prevent an old universe snapshot from appearing after reconstitution. The old unrestricted session snapshot is not used.
 - Dhan historical API supplies completed one-minute candles on demand. Live chart observations are sampled in 10-second buckets; price hover shows nearest actual stored observation, not fabricated ticks. Momentum and volume surge require history; no synthetic market data.
-- Actual price changes depend on trades and upstream publication. Depth can be unchanged even with a healthy socket. REST recovery confirms only the five levels returned by Dhan. Official stock links remain navigation only.
+- Actual price changes depend on trades and Dhan publication. The app accepts distinct price changes within the same exchange second and discards older trades when the timestamp or cumulative volume identifies them. Depth can change while the last traded price stays the same. REST recovery confirms the five depth levels returned by Dhan.
 
 ## Order-block chart
 
@@ -84,7 +84,7 @@ Expand **Company info** in an eligible stock's detail view to see the company ov
 
 ## Diagnostics
 
-http://127.0.0.1:3000/api/dhan/status exposes `constituentCount`, `matchedConstituents`, `unmatchedSymbols`, `membership`, `rankableStocks`, `subscribed` (includes indices), `connectedSockets`, `depthConnected`, `lastRankingMs`, `medianTradeAgeMs` (not pure network delay), recovery and packet counters. The membership CSV is independent of market-data credentials. No secrets are logged.
+http://127.0.0.1:3000/api/dhan/status exposes membership coverage, connection and packet counters, `lastRankingMs`, and `medianTradeAgeMs`. Trade age is measured from Dhan's second-resolution trade time to backend receipt of an equity trade update. Identical trade fields in depth updates are excluded. The quote field `quoteReceivedAt` records backend receipt in epoch milliseconds when the last price or trade time changes. Compare it with local receipt on a synchronized clock to measure the delay added after ingestion. No credentials are logged.
 
 ## Tests
 

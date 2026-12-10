@@ -85,11 +85,12 @@ test('a missing minute cannot form a structure candle or keep an unverified zone
   assert.equal(analysis.ready, false);
 });
 
-test('stale quotes or missing recent one-minute closes suppress the live setup', () => {
+test('stale quotes or missing five-minute closes suppress the live setup', () => {
   const analysis = findOrderBlocks(minutes([...prices, retest]), day);
   assert.equal(setup(analysis, 104, {feedStatus:'closed'}).status, 'closed');
   assert.equal(setup(analysis, 104, {tradeMs:analysis.latestMs - 120_000}).status, 'delayed');
-  assert.equal(setup(analysis, 104, {nowMs:analysis.latestMs + 63_000}).status, 'delayed');
+  assert.equal(setup(analysis, 104, {nowMs:analysis.latestMs + 63_000, tradeMs:analysis.latestMs + 60_000}).status, 'confirmed');
+  assert.equal(setup(analysis, 104, {nowMs:analysis.latestMs + 303_000, tradeMs:analysis.latestMs + 300_000}).status, 'delayed');
   assert.equal(expectedCandleClose(analysis.latestMs + 62_999), analysis.latestMs);
 });
 

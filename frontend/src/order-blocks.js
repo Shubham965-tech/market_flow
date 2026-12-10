@@ -181,8 +181,9 @@ export function orderBlockSetup(analysis, { price, tradeMs, feedStatus, nowMs = 
   const { blocks, latestMs, ready } = analysis;
   if (feedStatus === 'closed') return { status: 'closed' };
   if (!ready) return { status: 'collecting' };
+  const expectedStructure = Math.floor((nowMs - PUBLICATION_GRACE) / ORDER_BLOCK_INTERVAL) * ORDER_BLOCK_INTERVAL;
   if (feedStatus !== 'connected' || !Number.isFinite(tradeMs) || !Number.isFinite(price)
-      || latestMs > nowMs || tradeMs > nowMs + PUBLICATION_GRACE || latestMs < expectedCandleClose(nowMs)
+      || latestMs > nowMs || tradeMs > nowMs + PUBLICATION_GRACE || analysis.candles.at(-1).ms < expectedStructure
       || nowMs - tradeMs >= 2 * MINUTE) return { status: 'delayed' };
 
   if (!blocks.length) return { status: 'none' };

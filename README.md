@@ -75,7 +75,8 @@ When a retest confirms, **Setup levels** shows the current qualifying price as t
 Open a stock from the movers grid or a scanner and look for **Order block**. The chart shows the zone and its invalidation level when available, using completed one-minute Dhan OHLC candles for that listing and IST trading date.
 
 - A bullish block uses the full range of the last down candle within the previous four minutes. It requires an up candle that closes above the prior five highs with a body at least 1.25 times the average candle range over the prior ten minutes. The bearish rule mirrors it.
-- A later completed candle must touch the zone and close back beyond the near edge in the breakout direction. Setup levels are displayed for up to three completed candles including the retest, provided a recent quote is on the breakout side and within one zone width of that edge.
+- A later completed candle must touch the zone, close back beyond the near edge, and finish in the outer third of its own range in the breakout direction. Setup levels are displayed for up to three completed candles including the retest, provided a recent quote is on the breakout side and within one zone width of that edge.
+- While a zone is near the current price, the card can corroborate it with a persistent Dhan bid in a bullish zone or ask in a bearish zone. The price level must rest inside the zone at twice the median visible quantity on that side, for at least three distinct fresh, uncrossed WebSocket snapshots spanning three seconds. Switching levels, an absent level, or stale depth resets the observation. The status describes observed resting orders, which can be cancelled. Candle-confirmed setups can still show levels when depth is unverified.
 - A completed close through the opposite edge invalidates the block. Unconfirmed zones expire after 60 candles. The panel reports when missing candles, stale quotes, or a closed session prevent verification.
 
 ## Company info

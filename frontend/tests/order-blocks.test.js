@@ -40,6 +40,12 @@ test('a recent quote within the entry band is required for a confirmed setup', (
   assert.equal(analyze(buy,100.8,{tradeMs:Date.parse(retest.t)+120000}).status,'delayed');
 });
 
+test('a weak rejection stays pending for both sides', () => {
+  const weak = [...buy.slice(0, -1), candle(11, 100.3, 101.4, 100, 100.8)];
+  assert.equal(analyze(weak, 100.8).status, 'retest');
+  assert.equal(analyze(weak.map(mirror), 99.2).status, 'retest');
+});
+
 test('a close through the zone, a missing candle or an expired retest rules out confirmation', () => {
   assert.equal(analyze([...buy,candle(12,100,100,99,99.2)],100.8).status,'none');
   assert.equal(analyze([...buy,candle(13,100,101,99.8,100.8)],100.8).status,'collecting');

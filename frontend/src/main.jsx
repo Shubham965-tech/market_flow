@@ -300,7 +300,7 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
         <button className="close" onClick={onClose} aria-label="Close stock details">×</button>
         <p className="eyebrow">{isHfcl ? 'HFCL Limited (Himachal Futuristic Communications Limited)' : row.name || 'Stock overview'}</p>
         {isHfcl && <p className="stock-profile">Telecom infrastructure and networking technology company based in Gurugram, India.</p>}
-        <OrderBlockPanel setup={setup} analysis={blockAnalysis} row={row} feedStatus={feedStatus}
+        <OrderBlockPanel setup={setup} analysis={blockAnalysis} row={row} book={book} feedStatus={feedStatus}
           historyStatus={historyStatus} formatPrice={money} formatTime={time} formatPercent={percent} />
         {row.priceSource === 'dailyClose'
           ? <p className="muted">Dhan daily close · {date(row.timestamp)}</p>

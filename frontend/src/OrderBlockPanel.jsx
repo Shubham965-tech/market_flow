@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { OrderBlockChart } from './OrderBlockChart.jsx';
 import { orderBlockPlan } from './order-blocks.js';
+import { MAX_DEPTH_AGE, retestDepthLevel, trackRetestDepth } from './order-block-depth.js';
 
 const descriptions = {
   collecting: 'Analysis requires 11 consecutive completed candles.',
@@ -12,7 +13,7 @@ const descriptions = {
   none: 'No confirmed retest near the latest price.',
 };
 
-export function OrderBlockPanel({ setup, analysis, row, feedStatus, historyStatus, formatPrice, formatTime, formatPercent }) {
+export function OrderBlockPanel({ setup, analysis, row, book, feedStatus, historyStatus, formatPrice, formatTime, formatPercent }) {
   const { status } = setup;
   const block = setup.block || (status !== 'conflict' ? analysis.blocks.at(-1) : undefined);
   const text = status === 'confirmed'
@@ -24,6 +25,16 @@ export function OrderBlockPanel({ setup, analysis, row, feedStatus, historyStatu
   const confirmedBlock = status === 'confirmed' ? setup.block : null;
   const plan = useMemo(() => orderBlockPlan(analysis.candles, confirmedBlock, row.price),
     [analysis.candles, confirmedBlock, row.price]);
+  const watchedBlock = feedStatus === 'connected' ? setup.block : undefined;
+  const depth = useMemo(() => retestDepthLevel(book, watchedBlock, row.price), [book, watchedBlock, row.price]);
+  const [tracked, setTracked] = useState(null);
+  useEffect(() => setTracked(previous => trackRetestDepth(previous, depth)), [depth]);
+  useEffect(() => {
+    if (book?.status !== 'updated' || !Number.isFinite(book.ageSeconds)) return;
+    const timer = setTimeout(() => setTracked(null), Math.max(0, MAX_DEPTH_AGE - book.ageSeconds) * 1000);
+    return () => clearTimeout(timer);
+  }, [book]);
+  const persistentDepth = trackRetestDepth(tracked, depth)?.persistent;
   return (
     <section className={`order-block order-block-zone--${block?.side ?? 'neutral'}`} aria-labelledby="order-block-title">
       <div className="ob-stock">
@@ -41,6 +52,9 @@ export function OrderBlockPanel({ setup, analysis, row, feedStatus, historyStatu
         dailyClose={row.priceSource === 'dailyClose'} liveQuote={feedStatus === 'connected'}
         formatPrice={formatPrice} formatTime={formatTime} />
       <p aria-live="polite">{text}</p>
+      {(status === 'confirmed' || persistentDepth) && (
+        <p>{persistentDepth ? `Persistent Dhan ${depth.side} at ₹${formatPrice(depth.price)} inside the zone.` : 'Live depth unverified.'}</p>
+      )}
       {plan ? (
         <section className="ob-trade-plan" aria-labelledby="ob-trade-plan-title">
           <h3 id="ob-trade-plan-title">Setup levels</h3>

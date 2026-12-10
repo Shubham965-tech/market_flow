@@ -34,9 +34,10 @@ export function findOrderBlocks(history, day) {
 
     for (const block of blocks) {
       if (block.retestIndex != null || candle.low > block.high || candle.high < block.low) continue;
+      const third = (candle.high - candle.low) / 3;
       const rejected = block.side === 'buy'
-        ? candle.close > block.high && candle.close > candle.open
-        : candle.close < block.low && candle.close < candle.open;
+        ? candle.close > block.high && candle.close > candle.open && candle.close >= candle.high - third
+        : candle.close < block.low && candle.close < candle.open && candle.close <= candle.low + third;
       if (rejected) {
         block.retestIndex = i;
         block.retestAt = candle.t;
@@ -140,7 +141,7 @@ export function orderBlockSetup(analysis, { price, tradeMs, feedStatus, nowMs = 
   if (feedStatus === 'closed') return { status: 'closed' };
   if (!ready) return { status: 'collecting' };
   if (feedStatus !== 'connected' || !Number.isFinite(tradeMs) || !Number.isFinite(price)
-      || latestMs < expectedCandleClose(nowMs)
+      || latestMs > nowMs || tradeMs > nowMs + PUBLICATION_GRACE || latestMs < expectedCandleClose(nowMs)
       || tradeMs-latestMs >= 2*MINUTE || latestMs-tradeMs > MINUTE) {
     return { status: 'delayed' };
   }

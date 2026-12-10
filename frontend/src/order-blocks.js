@@ -130,7 +130,7 @@ export function findOrderBlocks(history, day) {
   // At an incomplete five-minute close, earlier zones cannot be assessed safely.
   const expectedStructure = Math.floor(latestMs / ORDER_BLOCK_INTERVAL) * ORDER_BLOCK_INTERVAL;
   const structureFresh = expectedStructure === run.at(-1)?.ms;
-  return { blocks: structureFresh ? blocks : [], candles, levels: structureFresh ? levels : [],
+  return { day, blocks: structureFresh ? blocks : [], candles, levels: structureFresh ? levels : [],
     ready: structureFresh && run.length > BASELINE_BARS, latestMs, unfinished };
 }
 
@@ -158,21 +158,22 @@ export function orderBlockPlan(analysis, block, price) {
 }
 
 export function orderBlockChartData(analysis, block, quote, forming) {
-  const completed = analysis.candles.at(-1);
-  const current = forming && forming.ms > (completed?.ms ?? -Infinity) ? { ...forming, forming: true } : null;
-  const last = current ?? completed;
+  const sessionStart = Date.parse(`${analysis.day}T09:15:00+05:30`);
+  const sessionEnd = Date.parse(`${analysis.day}T15:30:00+05:30`);
+  const visible = analysis.candles.filter(candle => candle.ms > sessionStart && candle.ms <= sessionEnd);
+  const completed = visible.at(-1);
+  if (forming && forming.ms > (completed?.ms ?? sessionStart) && forming.ms <= sessionEnd) {
+    visible.push({ ...forming, forming: true });
+  }
+  const last = visible.at(-1);
   if (!last) return null;
 
-  const origin = Date.parse(block?.originAt);
-  const start = Math.min(last.ms - 24 * ORDER_BLOCK_INTERVAL, Number.isFinite(origin) ? origin - ORDER_BLOCK_INTERVAL : last.ms);
-  const visible = analysis.candles.filter(candle => candle.ms >= start);
-  if (current) visible.push(current);
   const price = Number.isFinite(quote) && quote > 0 ? quote : last.close;
   const upper = Math.max(price, block?.high ?? price);
   const lower = Math.min(price, block?.low ?? price);
   const resistance = ahead(analysis.levels, 'buy', upper)[0] ?? null;
   const support = ahead(analysis.levels, 'sell', lower)[0] ?? null;
-  return { visible, price, support, resistance,
+  return { visible, sessionStart, sessionEnd, price, support, resistance,
     min: Math.min(lower, ...visible.map(candle => candle.low)),
     max: Math.max(upper, ...visible.map(candle => candle.high)) };
 }

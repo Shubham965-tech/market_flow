@@ -133,6 +133,7 @@
 .order-block dd{margin:2px 0 0;color:#f3eff5;font-size:12px;font-variant-numeric:tabular-nums}
 .order-block-chart{margin:12px 0;color:#a5b9d1}
 .order-block-chart svg{display:block;width:100%;height:auto}
+.ob-session-guide{stroke:#7890ad;stroke-opacity:.2;stroke-dasharray:3 5}
 .ob-guide{stroke:#7890ad;stroke-opacity:.68;stroke-width:1.4;stroke-dasharray:5 7}
 .ob-guide--liquidity{stroke:#ffb744;stroke-opacity:1;stroke-width:1.8}
 .ob-guide--target-1,.ob-guide--target-2{stroke:var(--ob-accent);stroke-opacity:.72}

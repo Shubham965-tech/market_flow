@@ -126,3 +126,20 @@ test('live forming candle combines known minutes and a trade-driven minute, with
   const gapped = findOrderBlocks(history.slice(0,-2).filter((_,index) => index !== history.length - 4), day);
   assert.equal(formingOrderBlockCandle(gapped, {t}, now), null);
 });
+
+test('the chart keeps the full NSE session and leaves missing intervals empty', () => {
+  const session = minutes(Array.from({length:75}, () => [100, 102, 99, 101]));
+  const early = orderBlockChartData(findOrderBlocks(session.slice(0, 25), day), null, 101);
+  const everyBar = orderBlockChartData(findOrderBlocks(session, day), null, 101);
+  assert.equal(early.visible.length, 5);
+  assert.equal(everyBar.visible.length, 75);
+  assert.equal(early.sessionStart, Date.parse(day + 'T09:15:00+05:30'));
+  assert.equal(early.sessionEnd, Date.parse(day + 'T15:30:00+05:30'));
+  assert.equal(early.sessionStart, everyBar.sessionStart);
+  assert.equal(early.sessionEnd, everyBar.sessionEnd);
+  const gapped = session.filter((_, index) => index !== 21);
+  const chart = orderBlockChartData(findOrderBlocks(gapped, day), null, 101);
+  assert.equal(chart.visible.length, 74);
+  assert.equal(chart.visible[0].t, session[4].t);
+  assert.equal(chart.visible.at(-1).t, session.at(-1).t);
+});

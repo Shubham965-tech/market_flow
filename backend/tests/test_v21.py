@@ -29,6 +29,37 @@ class RecoveryTest(unittest.TestCase):
         with patch.object(self.live,'rest_quotes',return_value=self.response(self.now-10,17)):
             self.live.recover_quotes([self.key])
         self.assertEqual(self.live.stock(*self.key)['price'],19)
+
+    def test_disconnected_feed_refreshes_index_and_unranked_stock_in_one_request(self):
+        index = ('IDX_I', 13)
+        self.live.master[index] = dict(symbol='NIFTY 50')
+        self.live.subscribed_keys.add(index)
+        self.live.universe_id = 'test'
+        self.live.connections = 0
+
+        with patch('dhan_live.time.monotonic', return_value=100):
+            targets = self.live.recovery_targets()
+            self.assertCountEqual(targets, [index, self.key])
+            feed = self.response(self.now-1, 18.5)
+            feed['IDX_I'] = {'13': {
+                'last_trade_time': datetime.fromtimestamp(self.now-1, IST).strftime('%d/%m/%Y %H:%M:%S'),
+                'last_price': 26000,
+                'net_change': 100,
+            }}
+            with patch.object(self.live, 'rest_quotes', return_value=feed) as request:
+                self.live.recover_quotes(targets)
+            request.assert_called_once_with(targets)
+            self.assertEqual(self.live.recovery_targets(), [])
+
+        self.live.publish()
+        benchmark = next(row for row in self.live.data['benchmarks'] if row['index'] == 'NIFTY 50')
+        self.assertEqual(benchmark['last'], 26000)
+        self.assertEqual(self.live.data['breadth']['Total'], 1)
+        self.assertEqual(self.live.index_packets, 0)
+        with patch('dhan_live.time.monotonic', return_value=103):
+            self.assertCountEqual(self.live.recovery_targets(), [index, self.key])
+            self.live.connections = 1
+            self.assertEqual(self.live.recovery_targets(), [])
     def test_failed_history_retries_and_does_not_block_cache(self):
         day='2026-12-04';t=int(self.now-120)
         with patch('dhan_live.urlopen',side_effect=OSError):

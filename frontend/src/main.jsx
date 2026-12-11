@@ -189,7 +189,14 @@ const Flow = React.memo(function Flow({ active, positive, negative, reduced }) {
 
 function StatusDot({ status }) {
   const cls = status === 'connected' ? 'connected' : status === 'closed' ? 'closed' : status === 'sample' ? 'sample' : status === 'partial' ? 'partial' : 'offline';
-  return <div className={`connection dot-only ${cls}`} title={status === 'connected' ? 'Live market data' : status === 'closed' ? 'Market closed' : status === 'sample' ? 'Preview data' : status === 'partial' ? 'Partial data' : 'Market data unavailable'} aria-label={status}><i /></div>;
+  const label = {
+    connected: 'Live market data',
+    closed: 'Market closed',
+    sample: 'Preview data',
+    partial: 'Partial data',
+    stale: 'Market data delayed',
+  }[status] || 'Market data unavailable';
+  return <div className={`connection dot-only ${cls}`} title={label} aria-label={label}><i /></div>;
 }
 
 const Card = React.memo(function Card({ row, i, side, onClick }) {

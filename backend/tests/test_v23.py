@@ -87,4 +87,6 @@ class Nifty500Tests(unittest.TestCase):
             with self.assertRaises(ValueError):load_constituents(d,None)
     def test_incomplete_membership_recovers(self):
         l=Live();l.universe_id='test';l.subscribed_keys={('NSE_EQ',1),('NSE_EQ',2),('IDX_I',3)};l.quotes[('NSE_EQ',1)]={'price':100,'tradeTime':int(time.time())}
+        l.connections = 1
+        l.last_stock_received = time.time()
         self.assertEqual(set(l.recovery_targets()),{('NSE_EQ',1),('NSE_EQ',2)})

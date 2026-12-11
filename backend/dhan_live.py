@@ -26,6 +26,7 @@ COMPANY_INFO_KEYS = {
     'shp': 'SHP', 'shareholdingpattern': 'SHP',
 }
 COMPANY_INFO_TTL = 900
+SNAPSHOT_RECOVERY_SECONDS = 3
 
 def load_env():
     p=ROOT/'.env'
@@ -391,6 +392,15 @@ class Live:
         now=time.time();mono=time.monotonic()
         with self.lock:
             self.focused={k:v for k,v in self.focused.items() if mono-v<15}
+            if self.universe_id is not None and (
+                not self.connections or now - (self.last_stock_received or 0) > 15
+            ):
+                # All 500 equities and the matched indices fit in one REST snapshot.
+                return [
+                    key for key in sorted(self.subscribed_keys)
+                    if key[0] in ('IDX_I', 'NSE_EQ')
+                    and mono - self.quote_attempts.get(key, -math.inf) >= SNAPSHOT_RECOVERY_SECONDS
+                ]
             data,_=self.display();data=data or {}
             rows=data.get('advances',[])+data.get('declines',[])
             # Focused stocks go first, independently of their last trade time.
@@ -444,7 +454,8 @@ class Live:
             started=time.time();data=self.rest_quotes(keys);now=time.time();day=datetime.fromtimestamp(now,IST).date()
             for key in keys:
                 raw=data.get(key[0],{}).get(str(key[1]),{})
-                self.recover_book(key,raw,started,now)
+                if key[0] != 'IDX_I':
+                    self.recover_book(key,raw,started,now)
                 q=snapshot_quote(raw,day,now)
                 if not q:continue
                 with self.lock:
@@ -538,10 +549,10 @@ class Live:
         threading.Thread(target=self.depth_loop,daemon=True).start()
         threading.Thread(target=self.publish_loop,daemon=True).start()
         threading.Thread(target=self.cache_loop,daemon=True).start()
-        # Seed all eligible stocks in a single rate-limited REST quote request.
+        # Seed equities and indices in a single rate-limited REST quote request.
         # Keep WebSocket ingestion running during bootstrap; recovery protects newer ticks.
         def seed_then_recover():
-            if session_open():self.recover_quotes([k for k in keys if k[0]=='NSE_EQ'])
+            if session_open():self.recover_quotes(keys)
             else:self.bootstrap(keys)
             self.recovery_loop()
         threading.Thread(target=seed_then_recover,daemon=True).start()

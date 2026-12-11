@@ -95,19 +95,3 @@ node --test tests/*.test.js
 ```
 
 Tests use synthetic fixtures only, not live prices. Live streaming and historical candles require an active Dhan market-data subscription and credentials. Keep the service private until data redistribution permissions and appropriate authentication are in place.
-
-## Automatic Dhan tokens on Render Free
-
-Enable TOTP in Dhan Web, then set `DHAN_CLIENT_ID`, `DHAN_PIN`, and
-`DHAN_TOTP_SECRET` in the backend service's private environment variables.
-Use the authenticator setup secret for the last variable. The backend uses the
-official Dhan token generation endpoint on startup and again 15 minutes before
-expiry. It keeps the access token in memory and reconnects the Dhan sockets
-when it changes. This works without a persistent disk. Render Free can sleep,
-so market data collection pauses until the service wakes and generates a token.
-Check `tokenGeneration` in `/api/dhan/status`.
-
-The PIN and TOTP secret are sensitive account credentials. Keep both
-backend-only. With neither configured, the usual `DHAN_ACCESS_TOKEN` setup applies.
-
-[Dhan token generation](https://docs.dhanhq.co/api/v2/authentication/generate-token)

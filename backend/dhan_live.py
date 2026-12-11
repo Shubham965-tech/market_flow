@@ -14,7 +14,6 @@ from history import epoch, thin
 from session import session_open
 from last_session import read_snapshot,write_snapshot,prefer_cache,last_session_day,snapshot_quote
 from identity import unique_rows, valid_isin
-from dhan_tokens import generate_token
 from universe import load_constituents, restrict_master, fingerprint
 
 ROOT=Path(__file__).resolve().parent
@@ -496,38 +495,8 @@ class Live:
         ws=websocket.create_connection(self.url(depth),timeout=10,sslopt={'context':tls()},enable_multithread=True)
         ws.settimeout(.1 if depth else 2)
         return ws
-    def token_loop(self, pin, secret):
-        first = True
-        retry = 60
-        while not self.stop.is_set():
-            try:
-                token, expiry = generate_token(self.client, pin, secret, tls())
-            except Exception as exc:
-                # Auth credentials are part of the request URL. Never log the exception text.
-                self.token_generation_status = safe_error('Dhan token generation', exc)
-                self.stop.wait(retry)
-                retry = min(900, retry * 2)
-                continue
-            self.token = token
-            self.token_generation_status = 'Active'
-            retry = 60
-            if first and not self.stop.is_set():
-                threading.Thread(target=self.run, daemon=True).start()
-                first = False
-            self.stop.wait(max(0, expiry - time.time() - 900))
-
     def start(self):
-        self.token_generation_status = 'Manual'
-        pin = os.getenv('DHAN_PIN', '').strip()
-        secret = os.getenv('DHAN_TOTP_SECRET', '').strip()
-        if self.client and self.client != 'your_client_id' and pin and secret:
-            self.token_generation_status = 'Generating'
-            threading.Thread(target=self.token_loop, args=(pin, secret), daemon=True).start()
-            return
-        if not self.token or not self.client or self.token=='your_access_token' or self.client=='your_client_id':
-            self.stage = 'Credentials missing'
-            self.error = 'Set DHAN_CLIENT_ID and either DHAN_ACCESS_TOKEN or both DHAN_PIN and DHAN_TOTP_SECRET'
-            return
+        if not self.token or not self.client or self.token=='your_access_token' or self.client=='your_client_id': self.stage='Credentials missing';self.error='Dhan credentials missing: set DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN in backend/.env';return
         self.stage='Loading Dhan instrument master'
         threading.Thread(target=self.run,daemon=True).start()
     def run(self):
@@ -582,7 +551,6 @@ class Live:
         while not self.stop.is_set():
             ws=None; connected=False
             try:
-                connected_token=self.token
                 ws=self.connect()
                 subscribe(ws,[k for k in keys if k[0]=='NSE_EQ'],21 if self.nse_feed_mode == 'full' else 17)
                 subscribe(ws,[k for k in keys if k[0]=='BSE_EQ'],21)
@@ -590,7 +558,7 @@ class Live:
                 with self.lock:
                     self.connections+=1;self.socket_errors.pop(slot,None)
                 connected=True;last=time.monotonic()
-                while not self.stop.is_set() and self.token == connected_token:
+                while not self.stop.is_set():
                     try: opcode,raw=ws.recv_data(control_frame=True)
                     except websocket.WebSocketTimeoutException:
                         if time.monotonic()-last>45:raise RuntimeError('No WebSocket frames for 45s')
@@ -811,7 +779,7 @@ class Live:
 
     def status(self):
         with self.lock:
-            l=sorted(self.lags);return dict(tokenGeneration=getattr(self,'token_generation_status','Not started'),orderBookLevels=5,nseFeedMode=self.nse_feed_mode,latestEquityTradeAgeMs=self.equity_trade_age_ms(time.time()),universe='NIFTY 500',constituentCount=self.member_count,matchedConstituents=sum(k[0]=='NSE_EQ' for k in self.master),unmatchedSymbols=self.unmatched_symbols,membership=self.membership_info,stage=self.stage,masterInstruments=len(self.master),masterWithISIN=self.master_isins,nseFullPackets=self.nse_full_packets,cachedQuickNseBooks=len(self.quick_books),previousClosePackets=self.previous_close_packets,packetCodes=dict(self.packet_codes),invalidFrames=self.invalid_frames,quoteCloseCandidates=self.quote_close_candidates,quoteCloseUsed=self.quote_close_used,stockCloseSources=dict((src,sum(q.get('previousCloseSource')==src for k,q in self.quotes.items() if k[0]!='IDX_I')) for src in ('code6','intradayQuoteClose','restNetChange')),exampleQuotes=list(islice((dict(symbol=self.master.get(k,{}).get('symbol'),price=q.get('price'),previousClose=q.get('previousClose'),quoteClose=q.get('quoteClose'),source=q.get('previousCloseSource')) for k,q in self.quotes.items() if k[0]!='IDX_I' and q.get('price')),5)),stocksWithPreviousClose=sum('previousClose' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),connectedSockets=self.connections,subscribed=getattr(self,'subscribed',0),instrumentsWithQuotes=sum('price' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),rankableStocks=(self.data or {}).get('breadth',{}).get('Total',0),expectedSockets=self.expected_sockets,stockPackets=self.stock_packets,indexPackets=self.index_packets,lastStockPacketAgeMs=round((time.time()-self.last_stock_received)*1000) if self.last_stock_received else None,socketErrors=dict(self.socket_errors),matchedIndices=sorted(m['symbol'] for k,m in self.master.items() if k[0]=='IDX_I'),quotePackets=self.received,lastPacketAgeMs=round((time.time()-self.last_received)*1000) if self.last_received else None,medianTradeAgeMs=round(statistics.median(l)) if l else None,p95TradeAgeMs=round(l[min(len(l)-1,int(.95*len(l)))]) if l else None,error=self.error,depthStatus=self.depth_status,depthConnected=self.depth_connected,depthSubscriptions=len(self.depth_active),depthPrewarmed=len(self.prewarm),depthPackets=self.depth_packets,bseFullPackets=self.full_depth_packets,cachedNseBooks=sum(k[0]=='NSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),cachedBseBooks=sum(k[0]=='BSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),marketOpen=session_open(),lastRankingMs=self.publish_ms,cacheTimestamp=(self.cached or {}).get('data',{}).get('stockTimestamp'),cacheError=self.cache_error,bootstrapStatus=self.bootstrap_status,bootstrapRows=self.bootstrap_rows,recoveryStatus=self.recovery_status,recoveryChecks=self.recovery_checks,recoveryUpdates=self.recovery_updates,bookRecoveryChecks=self.book_recovery_checks,cachedRestBooks=len(self.rest_books),bookResubscriptions=self.book_resubscriptions)
+            l=sorted(self.lags);return dict(orderBookLevels=5,nseFeedMode=self.nse_feed_mode,latestEquityTradeAgeMs=self.equity_trade_age_ms(time.time()),universe='NIFTY 500',constituentCount=self.member_count,matchedConstituents=sum(k[0]=='NSE_EQ' for k in self.master),unmatchedSymbols=self.unmatched_symbols,membership=self.membership_info,stage=self.stage,masterInstruments=len(self.master),masterWithISIN=self.master_isins,nseFullPackets=self.nse_full_packets,cachedQuickNseBooks=len(self.quick_books),previousClosePackets=self.previous_close_packets,packetCodes=dict(self.packet_codes),invalidFrames=self.invalid_frames,quoteCloseCandidates=self.quote_close_candidates,quoteCloseUsed=self.quote_close_used,stockCloseSources=dict((src,sum(q.get('previousCloseSource')==src for k,q in self.quotes.items() if k[0]!='IDX_I')) for src in ('code6','intradayQuoteClose','restNetChange')),exampleQuotes=list(islice((dict(symbol=self.master.get(k,{}).get('symbol'),price=q.get('price'),previousClose=q.get('previousClose'),quoteClose=q.get('quoteClose'),source=q.get('previousCloseSource')) for k,q in self.quotes.items() if k[0]!='IDX_I' and q.get('price')),5)),stocksWithPreviousClose=sum('previousClose' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),connectedSockets=self.connections,subscribed=getattr(self,'subscribed',0),instrumentsWithQuotes=sum('price' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),rankableStocks=(self.data or {}).get('breadth',{}).get('Total',0),expectedSockets=self.expected_sockets,stockPackets=self.stock_packets,indexPackets=self.index_packets,lastStockPacketAgeMs=round((time.time()-self.last_stock_received)*1000) if self.last_stock_received else None,socketErrors=dict(self.socket_errors),matchedIndices=sorted(m['symbol'] for k,m in self.master.items() if k[0]=='IDX_I'),quotePackets=self.received,lastPacketAgeMs=round((time.time()-self.last_received)*1000) if self.last_received else None,medianTradeAgeMs=round(statistics.median(l)) if l else None,p95TradeAgeMs=round(l[min(len(l)-1,int(.95*len(l)))]) if l else None,error=self.error,depthStatus=self.depth_status,depthConnected=self.depth_connected,depthSubscriptions=len(self.depth_active),depthPrewarmed=len(self.prewarm),depthPackets=self.depth_packets,bseFullPackets=self.full_depth_packets,cachedNseBooks=sum(k[0]=='NSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),cachedBseBooks=sum(k[0]=='BSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),marketOpen=session_open(),lastRankingMs=self.publish_ms,cacheTimestamp=(self.cached or {}).get('data',{}).get('stockTimestamp'),cacheError=self.cache_error,bootstrapStatus=self.bootstrap_status,bootstrapRows=self.bootstrap_rows,recoveryStatus=self.recovery_status,recoveryChecks=self.recovery_checks,recoveryUpdates=self.recovery_updates,bookRecoveryChecks=self.book_recovery_checks,cachedRestBooks=len(self.rest_books),bookResubscriptions=self.book_resubscriptions)
     def depth_targets(self, refresh=False):
         """Prioritize opened stocks, with optional prewarming for movers."""
         with self.lock:
@@ -884,12 +852,11 @@ class Live:
             ws=None;active=set()
             try:
                 # One persistent connection, even before a stock is selected.
-                connected_token=self.token
                 ws=self.connect()
                 ws.settimeout(.1)
                 with self.lock:self.depth_connected=True;self.depth_status='Connected · awaiting five-level books'
                 last_sync=-1e9;last_warm=-1e9;last=time.monotonic()
-                while not self.stop.is_set() and self.token == connected_token:
+                while not self.stop.is_set():
                     now=time.monotonic()
                     if now-last_sync>=.1 or self.depth_wake.is_set():
                         changed=self.depth_wake.is_set();self.depth_wake.clear()

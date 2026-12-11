@@ -118,7 +118,7 @@ test('live forming candle combines known minutes and a trade-driven minute, with
   assert.equal(forming.high, 120);
   assert.equal(forming.volume, null);
   assert.equal(forming.ms, Date.parse(history.at(-1).t));
-  const chart = orderBlockChartData(analysis, null, 119, forming);
+  const chart = orderBlockChartData(analysis, 119, forming);
   assert.equal(chart.visible.at(-1).forming, true);
   assert.equal(chart.max, 120);
   assert.equal(analysis.blocks.length, 0);
@@ -129,8 +129,8 @@ test('live forming candle combines known minutes and a trade-driven minute, with
 
 test('the chart keeps the full NSE session and leaves missing intervals empty', () => {
   const session = minutes(Array.from({length:75}, () => [100, 102, 99, 101]));
-  const early = orderBlockChartData(findOrderBlocks(session.slice(0, 25), day), null, 101);
-  const everyBar = orderBlockChartData(findOrderBlocks(session, day), null, 101);
+  const early = orderBlockChartData(findOrderBlocks(session.slice(0, 25), day), 101);
+  const everyBar = orderBlockChartData(findOrderBlocks(session, day), 101);
   assert.equal(early.visible.length, 5);
   assert.equal(everyBar.visible.length, 75);
   assert.equal(early.sessionStart, Date.parse(day + 'T09:15:00+05:30'));
@@ -138,8 +138,21 @@ test('the chart keeps the full NSE session and leaves missing intervals empty', 
   assert.equal(early.sessionStart, everyBar.sessionStart);
   assert.equal(early.sessionEnd, everyBar.sessionEnd);
   const gapped = session.filter((_, index) => index !== 21);
-  const chart = orderBlockChartData(findOrderBlocks(gapped, day), null, 101);
+  const chart = orderBlockChartData(findOrderBlocks(gapped, day), 101);
   assert.equal(chart.visible.length, 74);
   assert.equal(chart.visible[0].t, session[4].t);
   assert.equal(chart.visible.at(-1).t, session.at(-1).t);
+});
+
+test('the chart includes bullish and bearish zones from different origins at the same time', () => {
+  const groups = [...prices,
+    [108.6,112,108,111], [111,111.5,107,107.8], [107.8,109,106,108], [109,117,108.5,116],
+    [116,118,115,117], [117,117.5,114,115], [115,116.5,114.5,116.25], [116.25,116.5,109,109.5],
+  ];
+  const chart = orderBlockChartData(findOrderBlocks(minutes(groups), day), 109.5);
+  assert.deepEqual(chart.blocks.map(({side,low,high}) => [side,low,high]),
+    [['buy',100,103.5], ['sell',114.5,116.5]]);
+  assert.ok(Date.parse(chart.blocks[0].originAt) < Date.parse(chart.blocks[1].originAt));
+  assert.equal(chart.support, 106);
+  assert.equal(chart.resistance, 118);
 });

@@ -157,7 +157,7 @@ export function orderBlockPlan(analysis, block, price) {
   return { side: block.side, entry, atQuote, invalidation, targets };
 }
 
-export function orderBlockChartData(analysis, block, quote, forming) {
+export function orderBlockChartData(analysis, quote, forming) {
   const sessionStart = Date.parse(`${analysis.day}T09:15:00+05:30`);
   const sessionEnd = Date.parse(`${analysis.day}T15:30:00+05:30`);
   const visible = analysis.candles.filter(candle => candle.ms > sessionStart && candle.ms <= sessionEnd);
@@ -169,13 +169,13 @@ export function orderBlockChartData(analysis, block, quote, forming) {
   if (!last) return null;
 
   const price = Number.isFinite(quote) && quote > 0 ? quote : last.close;
-  const upper = Math.max(price, block?.high ?? price);
-  const lower = Math.min(price, block?.low ?? price);
-  const resistance = ahead(analysis.levels, 'buy', upper)[0] ?? null;
-  const support = ahead(analysis.levels, 'sell', lower)[0] ?? null;
-  return { visible, sessionStart, sessionEnd, price, support, resistance,
-    min: Math.min(lower, ...visible.map(candle => candle.low)),
-    max: Math.max(upper, ...visible.map(candle => candle.high)) };
+  const blocks = analysis.blocks.filter(block =>
+    Date.parse(block.originAt) > sessionStart && block.confirmedMs <= completed?.ms);
+  const resistance = ahead(analysis.levels, 'buy', price)[0] ?? null;
+  const support = ahead(analysis.levels, 'sell', price)[0] ?? null;
+  return { visible, blocks, sessionStart, sessionEnd, price, support, resistance,
+    min: Math.min(price, ...visible.map(candle => candle.low), ...blocks.map(block => block.low)),
+    max: Math.max(price, ...visible.map(candle => candle.high), ...blocks.map(block => block.high)) };
 }
 
 export function orderBlockSetup(analysis, { price, tradeMs, feedStatus, nowMs = Date.now() }) {

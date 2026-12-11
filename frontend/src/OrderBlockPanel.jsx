@@ -44,21 +44,20 @@ export function OrderBlockPanel({ setup, analysis, row, book, feedStatus, histor
           </div>
         )}
       </div>
-      <h2 id="order-block-title">Order block <small>5 min candles{formingCandle && ' · Current candle forming'}</small></h2>
-      <OrderBlockChart analysis={analysis} formingCandle={formingCandle} block={block}
-        symbol={row.symbol} price={row.price} tradeAt={row.timestamp} plan={plan}
+      <h2 id="order-block-title">Order blocks <small>5 min candles{formingCandle && ' · Current candle forming'}</small></h2>
+      <OrderBlockChart analysis={analysis} formingCandle={formingCandle} highlightedBlock={block}
+        symbol={row.symbol} price={row.price} tradeAt={row.timestamp} targets={plan?.targets}
         dailyClose={row.priceSource === 'dailyClose'} liveQuote={feedStatus === 'connected'}
         formatPrice={formatPrice} formatTime={formatTime} />
       <p aria-live="polite">{text}</p>
       {(status === 'confirmed' || persistentDepth) && (
         <p>{persistentDepth ? `Persistent Dhan ${depth.side} at ₹${formatPrice(depth.price)} inside the zone.` : 'Live depth unverified.'}</p>
       )}
-      {plan ? (
+      {plan && (
         <section className="ob-trade-plan" aria-labelledby="ob-trade-plan-title">
           <h3 id="ob-trade-plan-title">Setup levels</h3>
           <dl className="ob-metrics">
             <div><dt>{plan.atQuote ? 'Entry reference' : 'Zone reference'}</dt><dd>₹{formatPrice(plan.entry)}</dd></div>
-            <div><dt>Invalidation</dt><dd>5 min close {plan.side === 'buy' ? 'below' : 'above'} ₹{formatPrice(plan.invalidation)}</dd></div>
             {plan.targets.map(target => (
               <div key={target.label}>
                 <dt>Target {target.label}</dt>
@@ -66,12 +65,7 @@ export function OrderBlockPanel({ setup, analysis, row, book, feedStatus, histor
               </div>
             ))}
           </dl>
-          {!plan.targets.length && <p>No unbroken swing level beyond the reference.</p>}
         </section>
-      ) : block && (
-        <dl className="order-block-invalidation">
-          <div><dt>Invalidation</dt><dd>5 min close {block.side === 'buy' ? 'below' : 'above'} ₹{formatPrice(block.side === 'buy' ? block.low : block.high)}</dd></div>
-        </dl>
       )}
     </section>
   );

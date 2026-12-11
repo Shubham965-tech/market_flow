@@ -128,20 +128,23 @@
 .order-block h2{margin:10px 0 0;font-size:12px;color:#dce8f8}
 .order-block h2 small{margin-left:5px;font-size:10px;font-weight:500;color:#9eb3cb}
 .order-block p{margin:5px 0 0;color:#b8b3bf;font-size:12px}
-.order-block-invalidation{margin:8px 0 0}
 .order-block dt{font-size:11px;color:#a3adbc}
 .order-block dd{margin:2px 0 0;color:#f3eff5;font-size:12px;font-variant-numeric:tabular-nums}
 .order-block-chart{margin:12px 0;color:#a5b9d1}
 .order-block-chart svg{display:block;width:100%;height:auto}
 .ob-session-guide{stroke:#7890ad;stroke-opacity:.2;stroke-dasharray:3 5}
-.ob-guide{stroke:#7890ad;stroke-opacity:.68;stroke-width:1.4;stroke-dasharray:5 7}
-.ob-guide--liquidity{stroke:#ffb744;stroke-opacity:1;stroke-width:1.8}
-.ob-guide--target-1,.ob-guide--target-2{stroke:var(--ob-accent);stroke-opacity:.72}
+.ob-guide{stroke:#94a7bc;stroke-opacity:.48;stroke-width:1.25;stroke-dasharray:4 5}
+.ob-guide--target{stroke:var(--ob-accent);stroke-opacity:.6}
 .ob-zone{
-  fill:var(--ob-zone-fill);stroke:var(--ob-accent);stroke-opacity:.86;stroke-width:1.5;
   transform-box:fill-box;transform-origin:left center;
   animation:ob-zone-reveal .48s cubic-bezier(.18,.71,.23,.99) both;
 }
+.ob-zone--buy{color:var(--neon-up)}
+.ob-zone--sell{color:var(--neon-down)}
+.ob-zone rect{fill:currentColor;fill-opacity:.10;stroke:currentColor;stroke-opacity:.36}
+.ob-zone line{stroke:currentColor;stroke-opacity:.72;stroke-width:1.35;stroke-dasharray:4 4}
+.ob-zone--highlighted rect{fill-opacity:.16;stroke-opacity:.68}
+.ob-zone--highlighted line{stroke-opacity:.95}
 .ob-candle{
   animation:ob-candle-reveal .36s ease-out var(--candle-delay) both;
   filter:drop-shadow(0 0 3px color-mix(in srgb,currentColor 46%,transparent));
@@ -151,14 +154,6 @@
 .ob-candle line{stroke:currentColor;stroke-width:2}
 .ob-candle rect{fill:currentColor}
 .ob-candle--forming rect{fill-opacity:.40;stroke:currentColor;stroke-width:1.4;stroke-dasharray:3 2}
-.ob-annotation{
-  font-size:14px;font-weight:650;fill:#bcd0e8;paint-order:stroke fill;stroke:var(--ob-background);
-  stroke-width:4;stroke-linejoin:round;font-variant-numeric:tabular-nums;
-}
-.ob-annotation--zone{fill:var(--ob-accent)}
-.ob-annotation--target-1,.ob-annotation--target-2{fill:var(--ob-accent)}
-.ob-annotation--liquidity,.ob-liquidity-dot{fill:#ffb744}
-.ob-liquidity-dot{filter:drop-shadow(0 0 6px #ffad44)}
 .ob-last-line{stroke:var(--ob-accent);stroke-width:1.8;stroke-dasharray:3 4}
 .ob-last-ring{fill:var(--ob-zone-fill);stroke:var(--ob-accent);stroke-opacity:.58;stroke-width:1.4}
 .ob-last-ripple{fill:none;stroke:var(--ob-accent);opacity:0;transform-box:fill-box;transform-origin:center}
@@ -166,20 +161,10 @@
 .ob-price-marker--live .ob-last-ripple{animation:ob-price-pulse 1.7s ease-out infinite}
 .ob-price-marker--live .ob-last-line{animation:ob-price-dashes .8s linear infinite}
 .ob-time{fill:#a5b9d1;font-size:15px;font-variant-numeric:tabular-nums}
+.ob-axis-price{fill:#a5b9d1;font-size:12px;font-variant-numeric:tabular-nums}
 .order-block-chart figcaption{
   position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
 }
-.ob-chart-legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin:9px 0 0}
-.ob-chart-key{display:grid;grid-template-columns:14px auto;column-gap:6px;align-items:center}
-.ob-chart-key::before{content:"";border-top:2px dashed #8190a5}
-.ob-chart-key--zone::before{height:8px;border:1px solid var(--ob-accent);background:var(--ob-zone-fill)}
-.ob-chart-key--zone dt{color:var(--ob-accent)}
-.ob-chart-key--target-1::before,.ob-chart-key--target-2::before{border-color:var(--ob-accent)}
-.ob-chart-key--target-1 dt,.ob-chart-key--target-2 dt{color:var(--ob-accent)}
-.ob-chart-key--liquidity::before{border-color:#ffb13f}
-.ob-chart-key--liquidity dt{color:#ffb13f}
-.ob-chart-key--price::before{width:7px;height:7px;margin-left:3px;border:0;border-radius:50%;background:var(--ob-accent)}
-.ob-chart-key dd{grid-column:2;font-weight:600}
 .ob-trade-plan{margin-top:12px;padding:10px 12px;border:1px solid #304051;border-radius:9px;background:#101923}
 .ob-trade-plan h3{margin:0;color:#e5eefb;font-size:12px}
 .ob-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:7px 12px;margin:7px 0 0}
@@ -209,9 +194,6 @@
 @media(max-width:610px){
   .detail{padding:16px}
   .order-block{border-radius:16px}
-  .ob-annotation{display:none}
-  .order-block-chart figcaption{position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:normal}
-  .ob-chart-legend{gap:7px 12px}
 }
 
 .company-info {

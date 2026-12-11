@@ -9,9 +9,11 @@ from datetime import datetime
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from dhan_live import Live, load_env
 from market import IST
+from sector_flow import SECTOR_FILES, sector_isins
 from session import session_open
 
 log = logging.getLogger('uvicorn.error')
@@ -55,6 +57,7 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=list(ORIGINS),
                    allow_methods=['GET'], allow_headers=['*'])
+app.add_middleware(GZipMiddleware, minimum_size=2048)
 
 
 def market_snapshot():
@@ -108,6 +111,19 @@ def health():
 @app.get('/api/dhan/status')
 def status():
     return live.status()
+
+
+@app.get('/api/flow')
+def flow(index: str | None = None):
+    if index is None:
+        return live.flow()
+    if index not in SECTOR_FILES:
+        raise HTTPException(404, 'Unknown sector index')
+    try:
+        members = sector_isins(index, datetime.now(IST).date())
+    except ValueError:
+        raise HTTPException(503, 'Sector membership is unavailable') from None
+    return live.flow(members)
 
 
 @app.get('/api/constituents')

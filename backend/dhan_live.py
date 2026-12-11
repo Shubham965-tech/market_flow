@@ -15,6 +15,7 @@ from session import session_open
 from last_session import read_snapshot,write_snapshot,prefer_cache,last_session_day,snapshot_quote
 from identity import unique_rows, valid_isin
 from universe import load_constituents, restrict_master, fingerprint
+from sector_flow import flow_row
 
 ROOT=Path(__file__).resolve().parent
 MASTER='https://images.dhan.co/api-data/api-scrip-master.csv'
@@ -284,6 +285,35 @@ class Live:
             # During a live session use a newer rankable session rather than hiding its movers.
             if use and session_open() and self.data and self.data['breadth']['Total'] and self.data.get('stockTimestamp','')[:10]==datetime.now(IST).date().isoformat():use=False
             return (self.cached['data'] if use else self.data),use
+
+    def flow(self, members=None):
+        """Read all eligible stocks without adding histories to the fast market stream."""
+        with self.lock:
+            snapshot, cached = self.display()
+            timestamp = (snapshot or {}).get('stockTimestamp')
+            stocks = [(key, stock) for key, stock in self.master.items()
+                      if key[0] == 'NSE_EQ' and (members is None or stock.get('isin') in members)]
+            quotes = {} if cached else {key: self.quotes.get(key, {}).copy() for key, _ in stocks}
+            histories = self.history_snapshots
+            saved = self.cached_rows
+        rows = []
+        if timestamp:
+            day = timestamp[:10]
+            for key, stock in stocks:
+                quote = quotes.get(key) or {}
+                traded = quote.get('tradeTime')
+                if traded and datetime.fromtimestamp(traded, IST).date().isoformat() == day:
+                    history = histories.get(key, ())
+                else:
+                    quote = saved.get(key, {})
+                    if (quote.get('timestamp') or '')[:10] != day:
+                        continue
+                    history = quote.get('history', ())
+                row = flow_row(stock, quote, history, day)
+                if row:
+                    rows.append(row)
+        return {'timestamp': timestamp, 'total': len(stocks), 'rows': rows}
+
     def persist(self):
         with self.cache_write_lock:
             with self.lock:

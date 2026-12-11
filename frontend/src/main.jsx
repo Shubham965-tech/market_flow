@@ -10,6 +10,7 @@ import { OrderBlockPanel } from './OrderBlockPanel.jsx';
 import { CompanyInfo } from './CompanyInfo.jsx';
 import { StockDirectory } from './StockDirectory.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
+import { MarketFlowChart } from './MarketFlowChart.jsx';
 import logoUrl from './assets/profnitt-logo.webp';
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
@@ -116,76 +117,6 @@ export const Chart = React.memo(function Chart({ row, big = false }) {
 }, (prev, next) => prev.big === next.big && prev.row?.symbol === next.row?.symbol
   && prev.row?.history === next.row?.history
   && (!next.big || Math.sign(prev.row?.pct || 0) === Math.sign(next.row?.pct || 0)));
-
-const Flow = React.memo(function Flow({ active, positive, negative, reduced }) {
-  const topPaths = useMemo(() => Array.from({ length: 88 }, (_, j) => {
-    const target = 48 + j * 2.95;
-    const y = 300 + Math.sin(j * 9.5) * 5;
-    const c1 = 44 + (j * 67 % 150);
-    const c2 = 166 + (j * 31 % 86);
-    return {
-      d: `M 2 ${y} C ${c1} ${y - 154}, ${c2} ${target}, 265 ${target} L 318 ${target} C 344 ${target}, 355 ${target}, 390 ${46 + (j % 18) * 13}`,
-      j,
-    };
-  }), []);
-
-  return (
-    <div className="flow">
-      <div className="flow-legend"><span><i /> BULLISH FLOW</span><span><i /> BEARISH FLOW</span></div>
-      <svg className="flow-svg" viewBox="0 0 394 600" preserveAspectRatio="none" aria-label="Decorative visualization of advancing and declining stocks">
-        <defs>
-          <linearGradient id="pink"><stop stopColor="#e34b97" /><stop offset=".7" stopColor="#e34b97" /><stop offset="1" stopColor="#ff7cca" /></linearGradient>
-          <linearGradient id="purple"><stop stopColor="#7854bd" /><stop offset=".7" stopColor="#9667d8" /><stop offset="1" stopColor="#d199ff" /></linearGradient>
-          <filter id="glow"><feGaussianBlur stdDeviation="3" /></filter>
-          <pattern id="dots" width="14" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".65" fill="#786578" opacity=".27" /></pattern>
-        </defs>
-        <rect width="394" height="600" fill="url(#dots)" />
-        <path d="M0 25 H238 L265 50 M265 50 V566 M318 50 V566 M2 300 H394" stroke="#85718d" strokeWidth=".7" fill="none" strokeDasharray="2 3" opacity=".55" />
-        {topPaths.map(({ d, j }, i) => (
-          <path
-            key={`up-${i}`}
-            d={d}
-            stroke="url(#pink)"
-            strokeWidth={j % 11 === 0 ? 1.05 : 0.53}
-            opacity={active ? (positive > 0 ? 0.16 + (j % 7) * 0.065 : 0.025) : 0.035}
-            fill="none"
-          />
-        ))}
-        <g transform="translate(0,600) scale(1,-1)">
-          {topPaths.map(({ d, j }, i) => (
-            <path
-              key={`down-${i}`}
-              d={d}
-              stroke="url(#purple)"
-              strokeWidth={j % 11 === 0 ? 1.05 : 0.53}
-              opacity={active ? (negative > 0 ? 0.16 + (j % 7) * 0.065 : 0.025) : 0.035}
-              fill="none"
-            />
-          ))}
-        </g>
-        {active && !reduced && topPaths.filter(p => p.j % 8 === 0).map((p, i) => (
-          <path key={`pulse-up-${i}`} d={p.d} stroke="#ff8bc8" strokeWidth="1.1" strokeDasharray="4 220" fill="none" className="flow-pulse" style={{ animationDelay: `-${i * 0.67}s` }} opacity=".85" />
-        ))}
-        {active && !reduced && topPaths.filter(p => p.j % 8 === 0).map((p, i) => (
-          <path key={`pulse-down-${i}`} d={p.d} transform="translate(0,600) scale(1,-1)" stroke="#cf91ff" strokeWidth="1.1" strokeDasharray="4 220" fill="none" className="flow-pulse" style={{ animationDelay: `-${i * 0.67}s` }} opacity=".85" />
-        ))}
-        {[50, 300, 566].map((y, i) => (
-          <g key={y} fill={i === 1 ? '#efe6ff' : i === 0 ? '#ff63b2' : '#bc79ff'}>
-            <circle cx="265" cy={y} r="5" filter="url(#glow)" />
-            <circle cx="265" cy={y} r="2.2" />
-            <circle cx="318" cy={y} r="2" />
-          </g>
-        ))}
-        <circle cx="2" cy="300" r="13" fill="#fda6ff" filter="url(#glow)" opacity=".9" />
-        <circle cx="2" cy="300" r="3.5" fill="white" />
-        {Array.from({ length: 60 }, (_, i) => (
-          <circle key={i} cx={8 + i * 3.9} cy={25 + Math.sin(i * 7.61) * (2 + i / 6)} r={i % 3 === 0 ? 1.5 : 0.7} fill={i % 4 === 0 ? '#b34bff' : '#ff4a9b'} opacity={active ? 0.55 : 0.08} />
-        ))}
-      </svg>
-      <div className="flow-caption">MARKET FLOW</div>
-    </div>
-  );
-});
 
 function StatusDot({ status }) {
   const cls = status === 'connected' ? 'connected' : status === 'closed' ? 'closed' : status === 'sample' ? 'sample' : status === 'partial' ? 'partial' : 'offline';
@@ -355,7 +286,8 @@ function App() {
   const [err, setErr] = useState('');
   const [sort, setSort] = useState('pct');
   const [selected, setSelected] = useState(null);
-  const [reduced, setReduced] = useState(false);
+  const [sector, setSector] = useState(null);
+  const clearSector = useCallback(() => setSector(null), []);
   const streamRef=useRef(null);
   const rowsRef=useRef([]);
   const [transport,setTransport]=useState('connecting');
@@ -384,10 +316,7 @@ function App() {
   },[]);
   useEffect(()=>{if(transport==='open')streamRef.current?.send(`sort:${sort}`)},[transport,sort]);
   const data = response?.data;
-  const sortedSectors = useMemo(() => {
-    const liveSectors = (data?.sectors || []).filter(s => Number.isFinite(s?.pct));
-    return sortSectors(liveSectors.length ? liveSectors : fallbackSectors.filter(s => Number.isFinite(s?.pct)));
-  }, [data?.sectors]);
+  const sortedSectors = useMemo(() => sortSectors(data?.sectors?.length ? data.sectors : fallbackSectors), [data?.sectors]);
   const breadth = data?.breadth?.Total ? data.breadth : {};
   const status = err ? 'offline' : response?.status || 'waiting';
   const advances = useMemo(() => data?.advances || [], [data?.advances]);
@@ -401,7 +330,7 @@ function App() {
   const total = breadth.Total || 0;
 
   return (
-    <main className={reduced ? 'dashboard reduce' : 'dashboard'}>
+    <main className="dashboard">
       <header>
         <Logo />
         <div className="header-title"><span>TRADING & ANALYTICS TOOLS</span><h1>Market <em>Flow</em></h1></div>
@@ -434,22 +363,26 @@ function App() {
         <div className="notice" title={response?.error || err || response?.stream?.stage}>{status==='closed'?'Market closed · waiting for last session':err||response?.error?(response?.error?.startsWith('Nifty 500 setup failed')?'Nifty 500 setup unavailable · see backend status':'Market data unavailable'):'Connecting to market data…'}</div>
       )}
 
-      <div className="workspace">
+      <div className="workspace" onPointerLeave={event => { if (event.pointerType === 'mouse') clearSector(); }}
+        onKeyDown={event => { if (event.key === 'Escape') clearSector(); }}>
         <aside className="sectors">
           <div className="section-title">SECTOR MOMENTUM <small>INDEX %</small></div>
-          {sortedSectors.length ? sortedSectors.map(s => (
-            <div className={`sector ${s.pct == null ? 'unknown' : s.pct >= 0 ? 'up' : 'down'}`} key={s.name} title={`${s.index} · ${money(s.last)}`}>
+          {sortedSectors.map(s => (
+            <button type="button" className={`sector sector-button ${s.pct == null ? 'unknown' : s.pct >= 0 ? 'up' : 'down'}`}
+              key={s.index} title={`${s.index} · ${money(s.last)}`} aria-pressed={sector?.index === s.index}
+              onPointerEnter={event => { if (event.pointerType === 'mouse') setSector(s); }}
+              onFocus={() => setSector(s)} onClick={() => setSector(s)}>
               <span className="sector-icon">{s.icon}</span>
-              <div className="sector-content">
-                <div><b>{s.name}</b><span>{percent(s.pct)}</span></div>
-                <div className="sector-track"><i style={{ width: s.pct == null ? '0%' : `${Math.min(100, Math.abs(s.pct) * 22)}%` }} /></div>
-              </div>
-            </div>
-          )) : <small className="sector-note">Sector data unavailable</small>}
+              <span className="sector-content">
+                <span className="sector-values"><b>{s.name}</b><span>{percent(s.pct)}</span></span>
+                <span className="sector-track"><i style={{ width: s.pct == null ? '0%' : `${Math.min(100, Math.abs(s.pct) * 22)}%` }} /></span>
+              </span>
+            </button>
+          ))}
           {response?.indicesError && <small className="sector-note">Sector data delayed</small>}
         </aside>
 
-        <Flow active={!!data} positive={breadth.Advances > 0} negative={breadth.Declines > 0} reduced={reduced} />
+        <MarketFlowChart api={API} sector={sector} clearSector={clearSector} formatTime={time} formatPercent={percent} />
 
         <div className="groups">
           <Group side="up" rows={up} onClick={setSelected} sort={sort} />

@@ -95,25 +95,3 @@ node --test tests/*.test.js
 ```
 
 Tests use synthetic fixtures only, not live prices. Live streaming and historical candles require an active Dhan market-data subscription and credentials. Keep the service private until data redistribution permissions and appropriate authentication are in place.
-
-## Automatic Dhan token renewal on Render Free
-
-Use a private Upstash Redis database and the **Renew Dhan token** GitHub Actions workflow.
-The workflow checks every 30 minutes and renews roughly every 12 hours, measured
-from the last successful replacement. Scheduled runs can be delayed by GitHub.
-Render polls storage once per minute while awake and reads it on startup.
-
-1. Add these GitHub Actions repository secrets: `DHAN_CLIENT_ID`,
-   `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` (write access), and
-   `DHAN_WEB_SEED_TOKEN` (a fresh access token from Dhan Web).
-2. On the Render backend, set `DHAN_CLIENT_ID`, `UPSTASH_REDIS_REST_URL` and
-   `UPSTASH_REDIS_REST_TOKEN`. Use the Upstash read-only token here.
-3. After the workflow is available on the GitHub default branch, run it manually
-   once. The workflow verifies the seed with Dhan and saves it.
-   Confirm success in Actions and check for `"tokenSync":"Active"` at
-   the backend's `/api/dhan/status` after deploying the backend.
-4. Remove `DHAN_WEB_SEED_TOKEN` from GitHub after seeding if desired. If the
-   stored token expires, set this secret to a fresh Dhan Web token and run the
-   workflow manually with **reseed** selected.
-
-[RenewToken documentation](https://docs.dhanhq.co/api/v2/authentication/renew-token)

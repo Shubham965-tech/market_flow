@@ -23,7 +23,7 @@ class TokenRequestError(Exception):
 
     def __init__(self, service, error):
         detail = f'{service} returned HTTP {error.code}'
-        if service == 'Dhan RenewToken':
+        if service in ('Dhan RenewToken', 'Dhan profile'):
             try:
                 code = json.loads(error.read(4096)).get('errorCode')
             except (OSError, ValueError, AttributeError):
@@ -80,11 +80,28 @@ class TokenStore:
         record = self.read()
         return record['token'] if record and expiry(record['token']) > now else None
 
+    def seed(self, token, now):
+        if not token or expiry(token) <= now:
+            raise ValueError('A fresh Dhan Web token is required')
+        try:
+            profile = request_json('https://api.dhan.co/v2/profile', {'access-token': token})
+        except HTTPError as exc:
+            raise TokenRequestError('Dhan profile', exc) from None
+        if str(profile.get('dhanClientId')) != self.client:
+            raise ValueError('The Dhan token belongs to a different client')
+        # Give a newly seeded token the normal renewal interval, or renew
+        # sooner when it already has less than half a day left.
+        clock_start = min(now, expiry(token) - 2 * RENEW_AFTER)
+        self.replace(token, clock_start)
+
     def renew_if_due(self, now, seed=None, *, reseed=False):
         record = None if reseed else self.read()
-        if record and now - record['renewedAt'] < RENEW_AFTER and expiry(record['token']) > now:
+        if record is None:
+            self.seed(seed, now)
+            return 'seeded'
+        if now - record['renewedAt'] < RENEW_AFTER and expiry(record['token']) > now:
             return False
-        current = record['token'] if record else seed
+        current = record['token']
         if not current or expiry(current) <= now:
             raise ValueError('A fresh Dhan Web token is required')
         try:
@@ -116,7 +133,10 @@ if __name__ == '__main__':
             raise ValueError('Missing token store')
         replaced = store.renew_if_due(time.time(), os.getenv('DHAN_WEB_SEED_TOKEN'),
                                      reseed='--reseed' in sys.argv)
-        print('Dhan token replaced.' if replaced else 'Dhan token renewal is not due yet.')
+        if replaced == 'seeded':
+            print('Dhan seed token verified and stored.')
+        else:
+            print('Dhan token replaced.' if replaced else 'Dhan token renewal is not due yet.')
     except TokenRequestError as exc:
         print(f'Dhan renewal failed: {exc}.', file=sys.stderr)
         sys.exit(1)

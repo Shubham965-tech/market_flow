@@ -42,6 +42,15 @@ class TokenStoreTests(unittest.TestCase):
                 self.store.renew_if_due(self.now)
             write.assert_not_called()
 
+    def test_first_run_validates_and_stores_seed_without_attempting_renewal(self):
+        seed = token(self.now + 86400)
+        with patch.object(self.store, 'read', return_value=None), \
+             patch.object(self.store, 'replace') as write, \
+             patch('dhan_token_store.request_json', return_value={'dhanClientId': '42'}) as request:
+            self.assertEqual(self.store.renew_if_due(self.now, seed), 'seeded')
+            request.assert_called_once_with('https://api.dhan.co/v2/profile', {'access-token': seed})
+            write.assert_called_once_with(seed, self.now)
+
     def test_http_failures_identify_the_service_without_dumping_the_response(self):
         error = HTTPError('https://example.upstash.io', 401, 'private', {}, None)
         with patch('dhan_token_store.request_json', side_effect=error):
@@ -49,7 +58,7 @@ class TokenStoreTests(unittest.TestCase):
                 self.store.read()
         error = HTTPError('https://api.dhan.co/v2/RenewToken', 401, 'private', {},
                           io.BytesIO(b'{"errorCode":"DH-901","errorMessage":"private"}'))
-        with patch.object(self.store, 'read', return_value=None), \
+        with patch.object(self.store, 'read', return_value={'token': self.current, 'renewedAt': self.now - RENEW_AFTER}), \
              patch('dhan_token_store.request_json', side_effect=error):
             with self.assertRaisesRegex(TokenRequestError, r'^Dhan RenewToken returned HTTP 401 \(DH-901\)$'):
                 self.store.renew_if_due(self.now, self.current)

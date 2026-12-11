@@ -66,10 +66,6 @@ Open http://127.0.0.1:5173. The backend listens on 127.0.0.1:3000. `python check
 - Dhan historical API supplies completed one-minute candles on demand. Live chart observations are sampled in 10-second buckets; price hover shows nearest actual stored observation, not fabricated ticks. Momentum and volume surge require history; no synthetic market data.
 - Actual price changes depend on trades and Dhan publication. The app accepts distinct price changes within the same exchange second and discards older trades when the timestamp or cumulative volume identifies them. Depth can change while the last traded price stays the same. REST recovery confirms the five depth levels returned by Dhan. Buy/sell percentages use the same snapshot’s exchange-wide pending quantities when available, and fall back to the visible quantities otherwise. Cross-broker quotes can differ due to snapshot timing.
 
-## Sector stock lines
-
-Hover or tap a sector to show its Nifty 500 members in the Market Flow chart. Move over a line to see the stock symbol and company name. Membership comes from the official constituent CSV for each sector index. The chart uses Dhan observations and shows percentage change from the previous close. Its ten-second refresh runs separately from the live ranking and stock streams.
-
 ## Order-block chart
 
 The stock detail uses completed five-minute candles assembled from Dhan's one-minute history. The price updates from the stock WebSocket and a dashed forming candle tracks the current interval when its earlier minutes are available. A forming candle does not establish, retest, or invalidate a zone.

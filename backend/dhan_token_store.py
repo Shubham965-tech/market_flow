@@ -3,8 +3,10 @@ import base64
 import json
 import math
 import os
+import re
 import sys
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -14,6 +16,21 @@ RENEW_AFTER = 12 * 60 * 60
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+class TokenRequestError(Exception):
+    """An HTTP failure safe to show in workflow logs."""
+
+    def __init__(self, service, error):
+        detail = f'{service} returned HTTP {error.code}'
+        if service == 'Dhan RenewToken':
+            try:
+                code = json.loads(error.read(4096)).get('errorCode')
+            except (OSError, ValueError, AttributeError):
+                code = None
+            if isinstance(code, str) and re.fullmatch(r'DH-\d{3}', code):
+                detail += f' ({code})'
+        super().__init__(detail)
 
 
 def request_json(url, headers, data=None):
@@ -41,8 +58,11 @@ class TokenStore:
         self.key = f'market-flow:dhan-token:{client}'
 
     def redis(self, command):
-        reply = request_json(self.url, {'Authorization': f'Bearer {self.secret}',
-                              'Content-Type': 'application/json'}, json.dumps(command).encode())
+        try:
+            reply = request_json(self.url, {'Authorization': f'Bearer {self.secret}',
+                                 'Content-Type': 'application/json'}, json.dumps(command).encode())
+        except HTTPError as exc:
+            raise TokenRequestError(f'Upstash {command[0]}', exc) from None
         if 'error' in reply:
             raise RuntimeError('Token storage request failed')
         return reply['result']
@@ -67,8 +87,11 @@ class TokenStore:
         current = record['token'] if record else seed
         if not current or expiry(current) <= now:
             raise ValueError('A fresh Dhan Web token is required')
-        data = request_json('https://api.dhan.co/v2/RenewToken',
-                            {'access-token': current, 'dhanClientId': self.client})
+        try:
+            data = request_json('https://api.dhan.co/v2/RenewToken',
+                                {'access-token': current, 'dhanClientId': self.client})
+        except HTTPError as exc:
+            raise TokenRequestError('Dhan RenewToken', exc) from None
         token = data['accessToken']
         if str(data.get('dhanClientId', self.client)) != self.client or expiry(token) <= expiry(current):
             raise ValueError('Dhan returned an invalid replacement')
@@ -94,6 +117,9 @@ if __name__ == '__main__':
         replaced = store.renew_if_due(time.time(), os.getenv('DHAN_WEB_SEED_TOKEN'),
                                      reseed='--reseed' in sys.argv)
         print('Dhan token replaced.' if replaced else 'Dhan token renewal is not due yet.')
+    except TokenRequestError as exc:
+        print(f'Dhan renewal failed: {exc}.', file=sys.stderr)
+        sys.exit(1)
     except Exception as exc:
         print(f'Dhan renewal failed ({type(exc).__name__}). Check credentials and token expiry.', file=sys.stderr)
         sys.exit(1)

@@ -1,9 +1,11 @@
 import base64
+import io
 import json
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 
-from dhan_token_store import RENEW_AFTER, TokenStore
+from dhan_token_store import RENEW_AFTER, TokenRequestError, TokenStore
 
 
 def token(expiry):
@@ -39,3 +41,15 @@ class TokenStoreTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.store.renew_if_due(self.now)
             write.assert_not_called()
+
+    def test_http_failures_identify_the_service_without_dumping_the_response(self):
+        error = HTTPError('https://example.upstash.io', 401, 'private', {}, None)
+        with patch('dhan_token_store.request_json', side_effect=error):
+            with self.assertRaisesRegex(TokenRequestError, r'^Upstash GET returned HTTP 401$'):
+                self.store.read()
+        error = HTTPError('https://api.dhan.co/v2/RenewToken', 401, 'private', {},
+                          io.BytesIO(b'{"errorCode":"DH-901","errorMessage":"private"}'))
+        with patch.object(self.store, 'read', return_value=None), \
+             patch('dhan_token_store.request_json', side_effect=error):
+            with self.assertRaisesRegex(TokenRequestError, r'^Dhan RenewToken returned HTTP 401 \(DH-901\)$'):
+                self.store.renew_if_due(self.now, self.current)

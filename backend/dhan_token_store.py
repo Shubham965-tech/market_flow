@@ -23,7 +23,7 @@ class TokenRequestError(Exception):
 
     def __init__(self, service, error):
         detail = f'{service} returned HTTP {error.code}'
-        if service in ('Dhan RenewToken', 'Dhan profile'):
+        if service.startswith('Dhan '):
             try:
                 code = json.loads(error.read(4096)).get('errorCode')
             except (OSError, ValueError, AttributeError):
@@ -33,17 +33,38 @@ class TokenRequestError(Exception):
         super().__init__(detail)
 
 
+class TokenInputError(ValueError):
+    """A configuration problem whose message contains no credential values."""
+
+
 def request_json(url, headers, data=None):
     opener = build_opener(NoRedirect())
     with opener.open(Request(url, data=data, headers=headers), timeout=10) as response:
         return json.load(response)
 
 
-def expiry(token):
+def claims(token):
+    if not isinstance(token, str) or not re.fullmatch(r'[\w-]+\.[\w-]+\.[\w-]+', token, flags=re.ASCII):
+        raise TokenInputError('The Dhan token must be the raw three-part JWT, without quotes or a header prefix')
     part = token.split('.')[1]
-    value = float(json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4)))['exp'])
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4)))
+    except (TypeError, ValueError):
+        raise TokenInputError('The Dhan token has an unreadable JWT payload') from None
+    if not isinstance(payload, dict):
+        raise TokenInputError('The Dhan token has an unreadable JWT payload')
+    return payload
+
+
+def expiry(token):
+    try:
+        value = float(claims(token)['exp'])
+    except TokenInputError:
+        raise
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise TokenInputError('The Dhan token is missing a valid expiry') from None
     if not math.isfinite(value):
-        raise ValueError('Invalid token expiry')
+        raise TokenInputError('The Dhan token is missing a valid expiry')
     return value
 
 
@@ -82,13 +103,28 @@ class TokenStore:
 
     def seed(self, token, now):
         if not token or expiry(token) <= now:
-            raise ValueError('A fresh Dhan Web token is required')
+            raise TokenInputError('The seed token is missing or expired. Set a fresh DHAN_WEB_SEED_TOKEN')
+        client_claim = claims(token).get('dhanClientId')
+        if client_claim is not None and str(client_claim) != self.client:
+            raise TokenInputError('The Dhan seed token does not match the configured DHAN_CLIENT_ID')
         try:
             profile = request_json('https://api.dhan.co/v2/profile', {'access-token': token})
-        except HTTPError as exc:
-            raise TokenRequestError('Dhan profile', exc) from None
-        if str(profile.get('dhanClientId')) != self.client:
-            raise ValueError('The Dhan token belongs to a different client')
+        except HTTPError as profile_error:
+            profile_result = TokenRequestError('Dhan profile', profile_error)
+            if profile_error.code not in (400, 401, 403) or client_claim is None:
+                raise profile_result from None
+            # Check access through the same read-only route as the market backend.
+            try:
+                feed = request_json('https://api.dhan.co/v2/marketfeed/quote',
+                                    {'access-token': token, 'client-id': self.client,
+                                     'Content-Type': 'application/json'}, b'{"NSE_EQ":[1333]}')
+            except HTTPError as quote_error:
+                raise TokenInputError(f'{profile_result}. {TokenRequestError("Dhan quote check", quote_error)}') from None
+            if feed.get('status') != 'success':
+                raise TokenInputError(f'{profile_result}. Dhan quote check did not confirm market data access')
+        else:
+            if str(profile.get('dhanClientId')) != self.client:
+                raise TokenInputError('Dhan profile did not match the configured DHAN_CLIENT_ID')
         # Give a newly seeded token the normal renewal interval, or renew
         # sooner when it already has less than half a day left.
         clock_start = min(now, expiry(token) - 2 * RENEW_AFTER)
@@ -137,7 +173,7 @@ if __name__ == '__main__':
             print('Dhan seed token verified and stored.')
         else:
             print('Dhan token replaced.' if replaced else 'Dhan token renewal is not due yet.')
-    except TokenRequestError as exc:
+    except (TokenRequestError, TokenInputError) as exc:
         print(f'Dhan renewal failed: {exc}.', file=sys.stderr)
         sys.exit(1)
     except Exception as exc:

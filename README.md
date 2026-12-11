@@ -109,7 +109,7 @@ Render polls storage once per minute while awake and reads it on startup.
 2. On the Render backend, set `DHAN_CLIENT_ID`, `UPSTASH_REDIS_REST_URL` and
    `UPSTASH_REDIS_REST_TOKEN`. Use the Upstash read-only token here.
 3. After the workflow is available on the GitHub default branch, run it manually
-   once. The workflow checks the seed against Dhan's profile API and saves it.
+   once. The workflow verifies the seed with Dhan and saves it.
    Confirm success in Actions and check for `"tokenSync":"Active"` at
    the backend's `/api/dhan/status` after deploying the backend.
 4. Remove `DHAN_WEB_SEED_TOKEN` from GitHub after seeding if desired. If the

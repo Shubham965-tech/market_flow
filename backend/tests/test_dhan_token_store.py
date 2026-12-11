@@ -5,11 +5,11 @@ import unittest
 from urllib.error import HTTPError
 from unittest.mock import patch
 
-from dhan_token_store import RENEW_AFTER, TokenRequestError, TokenStore
+from dhan_token_store import RENEW_AFTER, TokenInputError, TokenRequestError, TokenStore
 
 
-def token(expiry):
-    data = base64.urlsafe_b64encode(json.dumps({'exp': expiry}).encode()).decode().rstrip('=')
+def token(expiry, **claims):
+    data = base64.urlsafe_b64encode(json.dumps({'exp': expiry, **claims}).encode()).decode().rstrip('=')
     return f'header.{data}.signature'
 
 
@@ -49,6 +49,26 @@ class TokenStoreTests(unittest.TestCase):
              patch('dhan_token_store.request_json', return_value={'dhanClientId': '42'}) as request:
             self.assertEqual(self.store.renew_if_due(self.now, seed), 'seeded')
             request.assert_called_once_with('https://api.dhan.co/v2/profile', {'access-token': seed})
+            write.assert_called_once_with(seed, self.now)
+
+    def test_seed_rejects_malformed_or_mismatched_token_before_request(self):
+        seed = token(self.now + 86400, dhanClientId='43')
+        with patch('dhan_token_store.request_json') as request:
+            with self.assertRaisesRegex(TokenInputError, 'raw three-part JWT'):
+                self.store.seed(f'"{seed}"', self.now)
+            with self.assertRaisesRegex(TokenInputError, 'does not match'):
+                self.store.seed(seed, self.now)
+            request.assert_not_called()
+
+    def test_matching_seed_may_verify_with_quotes_if_profile_rejects_it(self):
+        seed = token(self.now + 86400, dhanClientId='42')
+        error = HTTPError('https://api.dhan.co/v2/profile', 400, 'private', {}, io.BytesIO(b'{}'))
+        with patch.object(self.store, 'replace') as write, \
+             patch('dhan_token_store.request_json', side_effect=[error, {'status': 'success'}]) as request:
+            self.store.seed(seed, self.now)
+            request.assert_called_with('https://api.dhan.co/v2/marketfeed/quote',
+                                       {'access-token': seed, 'client-id': '42', 'Content-Type': 'application/json'},
+                                       b'{"NSE_EQ":[1333]}')
             write.assert_called_once_with(seed, self.now)
 
     def test_http_failures_identify_the_service_without_dumping_the_response(self):

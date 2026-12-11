@@ -73,7 +73,7 @@ The stock detail uses completed five-minute candles assembled from Dhan's one-mi
 - After at least five baseline candles, a directionally aligned close through the most recent confirmed swing high or low can establish a zone. The full range of the last opposite candle within the preceding three candles is the zone. The move must leave a three-candle fair value gap or close away from the zone by at least the recent average five-minute range. A break through a wick alone does not qualify.
 - The first later five-minute candle that trades into the zone and closes back on the breakout side records a retest. A five-minute close through the far edge invalidates the zone. A missing five-minute interval resets the active structure, and each IST trading date starts independently.
 - The setup shows the zone edge as a reference while price is far away or inside the zone. It uses the live quote as a reference when it is on the breakout side within one zone width. Targets are the nearest verified swing levels that a completed candle has yet to close through. Risk-to-reward uses the distance to the invalidation level.
-- The card shows five-minute traded volume, the origin candle's volume versus the other recent baseline candles, the day's price range versus the mean of the previous 50 completed sessions, and Nifty 500 breadth. These figures provide context. The origin volume covers the candle's whole range. Persistent five-level Dhan depth can provide additional live context.
+- The chart shows five-minute traded volume. Persistent five-level Dhan depth can provide additional live context.
 
 The guide describes the method's concepts. The five-candle baseline, three-candle origin search and Nifty 500 breadth are Market Flow's implementation choices.
 

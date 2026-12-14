@@ -17,7 +17,9 @@ class LastSessionTests(unittest.TestCase):
         self.now=datetime(2026,12,3,15,48,tzinfo=IST);self.trade=int(datetime(2026,12,3,15,29,58,tzinfo=IST).timestamp())
         self.live=self.new()
     def new(self):
-        l=Live();l.cache_path=self.path;l.master=self.master;return l
+        l=Live();l.cache_path=self.path;l.master=self.master
+        l.token, l.client = 'fixture-token', 'fixture-client'
+        return l
     def seed(self):
         with patch('dhan_live.time.time',return_value=self.now.timestamp()):
             self.live.ingest(self.key,{'previousClose':100});self.live.ingest(self.key,dict(price=105,tradeTime=self.trade,volume=50000,atp=101,open=100,high=106,low=99));self.live.ingest(self.idx,{'previousClose':25000});self.live.ingest(self.idx,dict(price=25100,tradeTime=self.trade))

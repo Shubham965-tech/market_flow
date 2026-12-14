@@ -52,6 +52,7 @@ class Nifty500Tests(unittest.TestCase):
         members = self.members()
         key = ('NSE_EQ', 1)
         live = Live()
+        live.token, live.client = 'fixture-token', 'fixture-client'
         with patch('dhan_live.load_constituents', return_value=(members, {})), \
              patch('dhan_live.load_master', return_value={key: self.row(*key, 'S0')}), \
              patch('dhan_live.enrich_isins'), patch('dhan_live.threading.Thread'), \

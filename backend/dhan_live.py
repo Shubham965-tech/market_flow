@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, time as clock_time
 from http.client import HTTPException as HTTPReadError
 from pathlib import Path
 from urllib.parse import urlencode, quote
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from market import IST, SECTORS, BENCHMARKS, amount_text
 from analytics import MIN_TURNOVER, calculate
@@ -15,6 +16,7 @@ from session import session_open
 from last_session import read_snapshot,write_snapshot,prefer_cache,last_session_day,snapshot_quote
 from identity import unique_rows, valid_isin
 from universe import load_constituents, restrict_master, fingerprint
+from dhan_credentials import Credentials, DEFAULT_TOKEN_URL, ProfnittTokens
 
 ROOT=Path(__file__).resolve().parent
 MASTER='https://images.dhan.co/api-data/api-scrip-master.csv'
@@ -42,6 +44,33 @@ def safe_error(prefix,e):
     if isinstance(e,FeedDisconnect):return f'{prefix}: Dhan disconnect code {e.code}'
     code=getattr(e,'status_code',None) or getattr(e,'code',None)
     return f'{prefix}: {type(e).__name__}'+(f' (HTTP {code})' if isinstance(code,int) else '')
+
+def dhan_auth_error(exc):
+    if isinstance(exc, FeedDisconnect):
+        return exc.code in (807, 808, 809, 810)
+    if getattr(exc, 'status_code', None) == 401:
+        return True
+    if not isinstance(exc, HTTPError):
+        return False
+    if exc.code == 401:
+        return True
+    if exc.code not in (400, 403):
+        return False
+    try:
+        body = json.loads(exc.read(4096))
+        message = str(body.get('errorMessage', '')).strip().lower()
+        return body.get('errorCode') == 'DH-901' or message.rstrip('.') in {
+            'invalid token', 'access token is invalid', 'access token is expired', 'token expired',
+        }
+    except (AttributeError, OSError, ValueError, HTTPReadError):
+        return False
+
+def dhan_json(credentials, url, payload, timeout, **json_options):
+    req = Request(url, data=json.dumps(payload).encode(), method='POST',
+                  headers={'Content-Type': 'application/json', 'Accept': 'application/json',
+                           'access-token': credentials.token, 'client-id': credentials.client})
+    with urlopen(req, timeout=timeout, context=tls()) as response:
+        return json.load(response, **json_options)
 
 def tls():
     context = ssl.create_default_context()
@@ -258,6 +287,37 @@ class Live:
         self.analytics_cache = {}
         self.mini_history_cache = {}
         self.history_snapshots = {}
+        key = os.getenv('PROFNITT_API_KEY', '').strip()
+        token_url = os.getenv('PROFNITT_TOKEN_URL', '').strip() or DEFAULT_TOKEN_URL
+        self.token_service = ProfnittTokens(key, token_url) if key else None
+
+    def credentials(self):
+        # Once managed credentials have arrived, avoid switching to an older manual token.
+        if self.token_service and self.token_service.active is not None:
+            return self.token_service.current()
+        if self.token and self.client and self.token != 'your_access_token' and self.client != 'your_client_id':
+            return Credentials(self.client, self.token)
+        return None
+
+    def require_credentials(self):
+        credentials = self.credentials()
+        if credentials is None:
+            raise OSError('Dhan credentials unavailable')
+        return credentials
+
+    def dhan_call(self, request):
+        credentials = self.require_credentials()
+        try:
+            return request(credentials)
+        except HTTPError as exc:
+            if self.token_service and dhan_auth_error(exc):
+                self.token_service.refresh(rejected=credentials)
+                updated = self.credentials()
+                if updated and updated != credentials:
+                    exc.close()
+                    return request(updated)
+            raise
+
     def mark_quote_changed(self, key=None):
         # Called with the feed lock held.
         self.packet_revision += 1
@@ -374,11 +434,13 @@ class Live:
         """Shared one-request/sec budget for all Dhan quote snapshots."""
         groups=defaultdict(list)
         for seg,sid in keys:groups[seg].append(sid)
-        req=Request('https://api.dhan.co/v2/marketfeed/quote',data=json.dumps(groups).encode(),headers={'Content-Type':'application/json','access-token':self.token,'client-id':self.client},method='POST')
-        with self.rest_lock:
-            if self.stop.wait(max(0,self.rest_next-time.monotonic())):return {}
-            self.rest_next=time.monotonic()+1.10
-            with urlopen(req,timeout=5,context=tls()) as f:body=json.load(f)
+        def request(credentials):
+            with self.rest_lock:
+                if self.stop.wait(max(0,self.rest_next-time.monotonic())):return None
+                self.rest_next=time.monotonic()+1.10
+                return dhan_json(credentials, 'https://api.dhan.co/v2/marketfeed/quote', groups, 5)
+        body = self.dhan_call(request)
+        if body is None:return {}
         if body.get('status')!='success':raise ValueError('Quote snapshot unavailable')
         return body.get('data',{})
 
@@ -497,20 +559,29 @@ class Live:
             if now-row['tradeTime']<=60:return 'connected' if now-contact<=20 else 'stale'
             return 'quiet' if now-contact<=20 else 'stale'
 
-    def url(self,depth=False):
-        base='wss://depth-api-feed.dhan.co/twentydepth' if depth else 'wss://api-feed.dhan.co';params=dict(token=self.token,clientId=self.client,authType=2)
+    def url(self,depth=False,credentials=None):
+        credentials = credentials or self.require_credentials()
+        base='wss://depth-api-feed.dhan.co/twentydepth' if depth else 'wss://api-feed.dhan.co';params=dict(token=credentials.token,clientId=credentials.client,authType=2)
         if not depth:params['version']=2
         return base+'?'+urlencode(params)
-    def connect(self,depth=False):
+    def connect(self,depth=False,credentials=None):
         import websocket
-        ws=websocket.create_connection(self.url(depth),timeout=10,sslopt={'context':tls()},enable_multithread=True)
+        ws=websocket.create_connection(self.url(depth, credentials),timeout=10,sslopt={'context':tls()},enable_multithread=True)
         ws.settimeout(.1 if depth else 2)
         return ws
     def start(self):
-        if not self.token or not self.client or self.token=='your_access_token' or self.client=='your_client_id': self.stage='Credentials missing';self.error='Dhan credentials missing: set DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN in backend/.env';return
+        if self.token_service:
+            threading.Thread(target=self.token_service.run, args=(self.stop,), daemon=True).start()
+        elif self.credentials() is None:
+            self.stage = 'Credentials missing'
+            self.error = 'Set PROFNITT_API_KEY or DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN'
+            return
         self.stage='Loading Dhan instrument master'
         threading.Thread(target=self.run,daemon=True).start()
     def run(self):
+        while self.credentials() is None:
+            self.stage = 'Waiting for ProfNITT Dhan token'
+            if self.stop.wait(.5):return
         # Resolve the official membership before opening any market subscriptions.
         while not self.stop.is_set():
             try:
@@ -519,8 +590,9 @@ class Live:
                 self.stage='Matching Nifty 500 to Dhan instrument master'
                 master = load_master()
                 eligible, unmatched = restrict_master(master, members)
-                if unmatched:
-                    enrich_isins(master, self.token, self.client)
+                credentials = self.credentials()
+                if unmatched and credentials:
+                    enrich_isins(master, credentials.token, credentials.client)
                     eligible, unmatched = restrict_master(master, members)
                 listings = {(row['symbol'].strip().upper(), row['series']): row
                             for (segment, _), row in eligible.items() if segment == 'NSE_EQ'}
@@ -552,8 +624,12 @@ class Live:
         # Seed equities and indices in a single rate-limited REST quote request.
         # Keep WebSocket ingestion running during bootstrap; recovery protects newer ticks.
         def seed_then_recover():
-            if session_open():self.recover_quotes(keys)
-            else:self.bootstrap(keys)
+            if session_open():
+                self.recover_quotes(keys)
+            else:
+                self.bootstrap(keys)
+                while self.token_service and not self.bootstrap_rows and not self.stop.wait(15) and not session_open():
+                    self.bootstrap(keys)
             self.recovery_loop()
         threading.Thread(target=seed_then_recover,daemon=True).start()
     def quote_loop(self,keys,slot=0):
@@ -561,15 +637,18 @@ class Live:
         backoff=2;keys_set=set(keys)
         while not self.stop.is_set():
             ws=None; connected=False
+            credentials = None
+            rejected = False
             try:
-                ws=self.connect()
+                credentials = self.require_credentials()
+                ws=self.connect(credentials=credentials)
                 subscribe(ws,[k for k in keys if k[0]=='NSE_EQ'],21 if self.nse_feed_mode == 'full' else 17)
                 subscribe(ws,[k for k in keys if k[0]=='BSE_EQ'],21)
                 subscribe(ws,[k for k in keys if k[0]=='IDX_I'],15)
                 with self.lock:
                     self.connections+=1;self.socket_errors.pop(slot,None)
                 connected=True;last=time.monotonic()
-                while not self.stop.is_set():
+                while not self.stop.is_set() and (not self.token_service or self.credentials() == credentials):
                     try: opcode,raw=ws.recv_data(control_frame=True)
                     except websocket.WebSocketTimeoutException:
                         if time.monotonic()-last>45:raise RuntimeError('No WebSocket frames for 45s')
@@ -590,6 +669,7 @@ class Live:
             except Exception as e:
                 # Never log URLs or authentication headers.
                 with self.lock:self.socket_errors[slot]=safe_error('Quote feed',e)
+                rejected = self.token_service is not None and dhan_auth_error(e)
             finally:
                 if connected:
                     with self.lock:
@@ -601,6 +681,11 @@ class Live:
                 if ws:
                     try:ws.close()
                     except Exception:pass
+            if rejected:
+                self.token_service.refresh(rejected=credentials)
+            if self.token_service and (updated := self.credentials()) and updated != credentials:
+                backoff = 2
+                continue
             self.stop.wait(backoff);backoff=min(60,backoff*2)
     def ingest(self,key,fields):
         now=time.time()
@@ -789,8 +874,15 @@ class Live:
         return max(0, round((now - self.latest_equity_trade) * 1000)) if self.latest_equity_trade else None
 
     def status(self):
+        credentials = self.credentials()
+        expires = credentials.expires if credentials else None
+        credential_source = 'profnitt' if expires else 'manual' if credentials else 'unavailable'
         with self.lock:
-            l=sorted(self.lags);return dict(orderBookLevels=5,nseFeedMode=self.nse_feed_mode,latestEquityTradeAgeMs=self.equity_trade_age_ms(time.time()),universe='NIFTY 500',constituentCount=self.member_count,matchedConstituents=sum(k[0]=='NSE_EQ' for k in self.master),unmatchedSymbols=self.unmatched_symbols,membership=self.membership_info,stage=self.stage,masterInstruments=len(self.master),masterWithISIN=self.master_isins,nseFullPackets=self.nse_full_packets,cachedQuickNseBooks=len(self.quick_books),previousClosePackets=self.previous_close_packets,packetCodes=dict(self.packet_codes),invalidFrames=self.invalid_frames,quoteCloseCandidates=self.quote_close_candidates,quoteCloseUsed=self.quote_close_used,stockCloseSources=dict((src,sum(q.get('previousCloseSource')==src for k,q in self.quotes.items() if k[0]!='IDX_I')) for src in ('code6','intradayQuoteClose','restNetChange')),exampleQuotes=list(islice((dict(symbol=self.master.get(k,{}).get('symbol'),price=q.get('price'),previousClose=q.get('previousClose'),quoteClose=q.get('quoteClose'),source=q.get('previousCloseSource')) for k,q in self.quotes.items() if k[0]!='IDX_I' and q.get('price')),5)),stocksWithPreviousClose=sum('previousClose' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),connectedSockets=self.connections,subscribed=getattr(self,'subscribed',0),instrumentsWithQuotes=sum('price' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),rankableStocks=(self.data or {}).get('breadth',{}).get('Total',0),expectedSockets=self.expected_sockets,stockPackets=self.stock_packets,indexPackets=self.index_packets,lastStockPacketAgeMs=round((time.time()-self.last_stock_received)*1000) if self.last_stock_received else None,socketErrors=dict(self.socket_errors),matchedIndices=sorted(m['symbol'] for k,m in self.master.items() if k[0]=='IDX_I'),quotePackets=self.received,lastPacketAgeMs=round((time.time()-self.last_received)*1000) if self.last_received else None,medianTradeAgeMs=round(statistics.median(l)) if l else None,p95TradeAgeMs=round(l[min(len(l)-1,int(.95*len(l)))]) if l else None,error=self.error,depthStatus=self.depth_status,depthConnected=self.depth_connected,depthSubscriptions=len(self.depth_active),depthPrewarmed=len(self.prewarm),depthPackets=self.depth_packets,bseFullPackets=self.full_depth_packets,cachedNseBooks=sum(k[0]=='NSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),cachedBseBooks=sum(k[0]=='BSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),marketOpen=session_open(),lastRankingMs=self.publish_ms,cacheTimestamp=(self.cached or {}).get('data',{}).get('stockTimestamp'),cacheError=self.cache_error,bootstrapStatus=self.bootstrap_status,bootstrapRows=self.bootstrap_rows,recoveryStatus=self.recovery_status,recoveryChecks=self.recovery_checks,recoveryUpdates=self.recovery_updates,bookRecoveryChecks=self.book_recovery_checks,cachedRestBooks=len(self.rest_books),bookResubscriptions=self.book_resubscriptions)
+            l=sorted(self.lags);return dict(
+                credentialSource=credential_source,
+                tokenServiceStatus=self.token_service.status if self.token_service else 'Not configured',
+                tokenExpiresAt=datetime.fromtimestamp(expires, IST).isoformat() if expires else None,
+                orderBookLevels=5,nseFeedMode=self.nse_feed_mode,latestEquityTradeAgeMs=self.equity_trade_age_ms(time.time()),universe='NIFTY 500',constituentCount=self.member_count,matchedConstituents=sum(k[0]=='NSE_EQ' for k in self.master),unmatchedSymbols=self.unmatched_symbols,membership=self.membership_info,stage=self.stage,masterInstruments=len(self.master),masterWithISIN=self.master_isins,nseFullPackets=self.nse_full_packets,cachedQuickNseBooks=len(self.quick_books),previousClosePackets=self.previous_close_packets,packetCodes=dict(self.packet_codes),invalidFrames=self.invalid_frames,quoteCloseCandidates=self.quote_close_candidates,quoteCloseUsed=self.quote_close_used,stockCloseSources=dict((src,sum(q.get('previousCloseSource')==src for k,q in self.quotes.items() if k[0]!='IDX_I')) for src in ('code6','intradayQuoteClose','restNetChange')),exampleQuotes=list(islice((dict(symbol=self.master.get(k,{}).get('symbol'),price=q.get('price'),previousClose=q.get('previousClose'),quoteClose=q.get('quoteClose'),source=q.get('previousCloseSource')) for k,q in self.quotes.items() if k[0]!='IDX_I' and q.get('price')),5)),stocksWithPreviousClose=sum('previousClose' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),connectedSockets=self.connections,subscribed=getattr(self,'subscribed',0),instrumentsWithQuotes=sum('price' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),rankableStocks=(self.data or {}).get('breadth',{}).get('Total',0),expectedSockets=self.expected_sockets,stockPackets=self.stock_packets,indexPackets=self.index_packets,lastStockPacketAgeMs=round((time.time()-self.last_stock_received)*1000) if self.last_stock_received else None,socketErrors=dict(self.socket_errors),matchedIndices=sorted(m['symbol'] for k,m in self.master.items() if k[0]=='IDX_I'),quotePackets=self.received,lastPacketAgeMs=round((time.time()-self.last_received)*1000) if self.last_received else None,medianTradeAgeMs=round(statistics.median(l)) if l else None,p95TradeAgeMs=round(l[min(len(l)-1,int(.95*len(l)))]) if l else None,error=self.error,depthStatus=self.depth_status,depthConnected=self.depth_connected,depthSubscriptions=len(self.depth_active),depthPrewarmed=len(self.prewarm),depthPackets=self.depth_packets,bseFullPackets=self.full_depth_packets,cachedNseBooks=sum(k[0]=='NSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),cachedBseBooks=sum(k[0]=='BSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),marketOpen=session_open(),lastRankingMs=self.publish_ms,cacheTimestamp=(self.cached or {}).get('data',{}).get('stockTimestamp'),cacheError=self.cache_error,bootstrapStatus=self.bootstrap_status,bootstrapRows=self.bootstrap_rows,recoveryStatus=self.recovery_status,recoveryChecks=self.recovery_checks,recoveryUpdates=self.recovery_updates,bookRecoveryChecks=self.book_recovery_checks,cachedRestBooks=len(self.rest_books),bookResubscriptions=self.book_resubscriptions)
     def depth_targets(self, refresh=False):
         """Prioritize opened stocks, with optional prewarming for movers."""
         with self.lock:
@@ -861,13 +953,16 @@ class Live:
         backoff=2
         while not self.stop.is_set():
             ws=None;active=set()
+            credentials = None
+            rejected = False
             try:
                 # One persistent connection, even before a stock is selected.
-                ws=self.connect()
+                credentials = self.require_credentials()
+                ws=self.connect(credentials=credentials)
                 ws.settimeout(.1)
                 with self.lock:self.depth_connected=True;self.depth_status='Connected · awaiting five-level books'
                 last_sync=-1e9;last_warm=-1e9;last=time.monotonic()
-                while not self.stop.is_set():
+                while not self.stop.is_set() and (not self.token_service or self.credentials() == credentials):
                     now=time.monotonic()
                     if now-last_sync>=.1 or self.depth_wake.is_set():
                         changed=self.depth_wake.is_set();self.depth_wake.clear()
@@ -915,6 +1010,7 @@ class Live:
                         backoff=2
             except Exception as e:
                 with self.lock:self.depth_status=safe_error('Depth feed',e)
+                rejected = self.token_service is not None and dhan_auth_error(e)
             finally:
                 with self.lock:
                     self.depth_connected=False;self.depth_active=set()
@@ -923,6 +1019,11 @@ class Live:
                 if ws:
                     try:ws.close()
                     except Exception:pass
+            if rejected:
+                self.token_service.refresh(rejected=credentials)
+            if self.token_service and (updated := self.credentials()) and updated != credentials:
+                backoff = 2
+                continue
             self.stop.wait(backoff);backoff=min(30,backoff*2)
     def company_info(self, segment, sid):
         key = (segment, sid)
@@ -952,16 +1053,14 @@ class Live:
         return data
 
     def fetch_company_info(self, segment, sid):
-        payload = dict(securityId=str(sid), exchangeSegment=segment, instrument='EQUITY',
-                       metrics=COMPANY_INFO_SECTIONS, dhanClientId=self.client)
-        req = Request('https://api.dhan.co/v2/data/companyinfo',
-                      data=json.dumps(payload).encode(),
-                      headers={'Content-Type': 'application/json', 'Accept': 'application/json',
-                               'access-token': self.token, 'client-id': self.client},
-                      method='POST')
+        def request(credentials):
+            payload = dict(securityId=str(sid), exchangeSegment=segment, instrument='EQUITY',
+                           metrics=COMPANY_INFO_SECTIONS, dhanClientId=credentials.client)
+            return dhan_json(credentials, 'https://api.dhan.co/v2/data/companyinfo', payload, 6,
+                             parse_constant=lambda _: None)
+
         try:
-            with urlopen(req, timeout=6, context=tls()) as response:
-                data = json.load(response, parse_constant=lambda _: None)
+            data = self.dhan_call(request)
             if not isinstance(data, dict):
                 return None
             data = data.get('data', data)
@@ -1064,16 +1163,14 @@ class Live:
         return result
 
     def history_request(self, endpoint, payload):
-        req = Request('https://api.dhan.co/v2/charts/' + endpoint, data=json.dumps(payload).encode(),
-                      headers={'Content-Type': 'application/json', 'access-token': self.token,
-                               'client-id': self.client}, method='POST')
-        with self.history_slots:
-            with self.history_rate_lock:
-                if self.stop.wait(max(0, self.history_next-time.monotonic())):
-                    return {}
-                self.history_next = time.monotonic()+.25
-            with urlopen(req, timeout=6, context=tls()) as response:
-                return json.load(response)
+        def request(credentials):
+            with self.history_slots:
+                with self.history_rate_lock:
+                    if self.stop.wait(max(0, self.history_next-time.monotonic())):
+                        return {}
+                    self.history_next = time.monotonic()+.25
+                return dhan_json(credentials, 'https://api.dhan.co/v2/charts/' + endpoint, payload, 6)
+        return self.dhan_call(request)
 
     def fetch_candles(self, segment, sid, day):
         try:

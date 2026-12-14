@@ -7,6 +7,7 @@ from market import IST
 class RecoveryTest(unittest.TestCase):
     def setUp(self):
         self.live=Live(); self.key=('NSE_EQ',1333)
+        self.live.token, self.live.client = 'fixture-token', 'fixture-client'
         self.now=datetime(2026,12,4,12,5,tzinfo=IST).timestamp()
         self.live.master[self.key]=dict(id='D:NSE_EQ:1333',symbol='PACE',exchangeSegment='NSE_EQ',securityId=1333,venue='N',equity=True)
         self.live.subscribed_keys={self.key}; self.live.connections=1

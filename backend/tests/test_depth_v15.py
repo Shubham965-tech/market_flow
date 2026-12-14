@@ -15,6 +15,7 @@ def full_packet(sid=532540,stamp=None):
 class DepthTests(unittest.TestCase):
     def setUp(self):
         self.live=Live();self.key=('BSE_EQ',532540);self.nse=('NSE_EQ',1333)
+        self.live.token, self.live.client = 'fixture-token', 'fixture-client'
         self.live.master={k:dict(id=str(k),symbol='TEST',securityId=k[1],exchangeSegment=k[0],venue=k[0][0],equity=True) for k in (self.key,self.nse)}
         self.live.subscribed_keys=set(self.live.master)
     def test_full_packet(self):
@@ -36,7 +37,7 @@ class DepthTests(unittest.TestCase):
         socket.recv_data.side_effect = receive
         with patch.object(self.live, 'connect', return_value=socket) as connect:
             self.live.depth_loop()
-        connect.assert_called_once_with()
+        connect.assert_called_once_with(credentials=self.live.credentials())
         subscription = json.loads(socket.send.call_args.args[0])
         self.assertEqual(subscription['RequestCode'], 21)
         self.assertEqual(subscription['InstrumentList'], [{'ExchangeSegment': 'NSE_EQ', 'SecurityId': '1333'}])

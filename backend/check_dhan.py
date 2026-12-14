@@ -3,7 +3,8 @@ import time,statistics,sys
 from collections import Counter
 from dhan_live import Live,load_env,subscribe,parse_quote,quote_frames,parse_depth,FeedDisconnect,safe_error
 load_env();live=Live()
-if not live.client or not live.token:sys.exit('Set DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN in backend/.env')
+if live.token_service:live.token_service.refresh()
+if live.credentials() is None:sys.exit('Dhan credentials unavailable. Check backend/.env and the token service.')
 key=('NSE_EQ',1333)
 passed=[]
 for label,key,request_code,depth in [('NSE quote',('NSE_EQ',1333),17,False),('NSE full',('NSE_EQ',1333),21,False),('NSE 20-level depth',('NSE_EQ',1333),23,True)]:

@@ -28,6 +28,7 @@ class StreamTest(unittest.TestCase):
 
         with patch.dict('os.environ', {'DHAN_NSE_FEED_MODE': ''}):
             feed = Live()
+        feed.token, feed.client = 'fixture-token', 'fixture-client'
         ws = Mock()
 
         def finish(**_):

@@ -16,6 +16,19 @@ cp .env.example .env
 
 Enter your fresh `DHAN_CLIENT_ID` and `DHAN_ACCESS_TOKEN` in `backend/.env`. If upgrading, copy your existing `.env` and set `NIFTY500_BROADCAST_SECONDS=0.033` to use the new default. You can copy the old `backend/data_cache/` to reuse the Dhan instrument master. The backend ignores the old all-market session snapshot. Do not commit credentials or caches. No credentials are bundled.
 
+### Managed Dhan credentials on Render
+
+Ask the ProfNITT admin for a project-specific key. Add these variables to the Render backend environment, or to `backend/.env` for a local backend.
+
+```dotenv
+PROFNITT_API_KEY=<your Market Flow key>
+PROFNITT_TOKEN_URL=https://tools-website-m58b.vercel.app/api/dhan/token
+```
+
+The backend fetches a client ID and token at startup, keeps them in memory, and checks for a new token near expiry and after 07:30 IST each day. It reconnects the quote and order-book feeds when credentials change. The token service runs on ProfNITT's infrastructure, so the Render backend can use this on the free tier.
+
+During setup, existing manual Dhan credentials remain available until the first usable ProfNITT token arrives. On `/api/dhan/status`, check for `credentialSource: profnitt`, `tokenServiceStatus: Active`, and a future `tokenExpiresAt`. Verify the quote and order-book feeds during market hours before removing the old Dhan environment variables.
+
 ### Nifty 500 membership
 
 The backend loads the official index constituent CSV at startup and caches it for one day. It downloads **membership metadata only**, not market quotes, from the official NSE/Nifty Indices static CSV:

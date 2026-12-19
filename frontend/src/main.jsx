@@ -202,8 +202,8 @@ function StatusDot({ status }) {
 
 const Card = React.memo(function Card({ row, i, side, onClick }) {
   const quoteTime = row?.timestamp && (row.priceSource === 'dailyClose'
-    ? `Dhan daily close ${date(row.timestamp)}`
-    : `Dhan last trade ${time(row.timestamp)} IST`);
+    ? `Daily close ${date(row.timestamp)}`
+    : `Last trade ${time(row.timestamp)} IST`);
   return (
     <div className="stock-wrap">
       <button
@@ -312,7 +312,7 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
           historyStatus={historyStatus}
           formatPrice={money} formatTime={time} formatPercent={percent} />
         {row.priceSource === 'dailyClose'
-          ? <p className="muted">Dhan daily close · {date(row.timestamp)}</p>
+          ? <p className="muted">Daily close · {date(row.timestamp)}</p>
           : row.timestamp && <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>}
         {row.securityId && <React.Suspense fallback={<p className="muted">Loading price chart…</p>}>
           <HistoricalPriceChart api={API} row={row} formatPrice={money} />
@@ -464,6 +464,7 @@ function App() {
       </div>
 
       {selected && <Detail key={selected.id} row={selected} onClose={closeDetail} />}
+      <footer className="site-notices"><a href="/software-notices.html">Software notices</a></footer>
     </main>
   );
 }

@@ -51,7 +51,7 @@ export function OrderBlockPanel({ setup, analysis, row, book, feedStatus, histor
         formatPrice={formatPrice} formatTime={formatTime} />
       <p aria-live="polite">{text}</p>
       {(status === 'confirmed' || persistentDepth) && (
-        <p>{persistentDepth ? `Persistent Dhan ${depth.side} at ₹${formatPrice(depth.price)} inside the zone.` : 'Live depth unverified.'}</p>
+        <p>{persistentDepth ? `Persistent ${depth.side} at ₹${formatPrice(depth.price)} inside the zone.` : 'Live depth unverified.'}</p>
       )}
       {plan && (
         <section className="ob-trade-plan" aria-labelledby="ob-trade-plan-title">

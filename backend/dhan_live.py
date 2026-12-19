@@ -42,7 +42,7 @@ class FeedDisconnect(Exception):
     def __init__(self,code): self.code=code
 
 def safe_error(prefix,e):
-    if isinstance(e,FeedDisconnect):return f'{prefix}: Dhan disconnect code {e.code}'
+    if isinstance(e,FeedDisconnect):return f'{prefix}: Upstream disconnect code {e.code}'
     code=getattr(e,'status_code',None) or getattr(e,'code',None)
     return f'{prefix}: {type(e).__name__}'+(f' (HTTP {code})' if isinstance(code,int) else '')
 
@@ -266,7 +266,7 @@ def subscribe(ws,keys,code):
 
 class Live:
     def __init__(self):
-        self.token=os.getenv('DHAN_ACCESS_TOKEN','');self.client=os.getenv('DHAN_CLIENT_ID','');self.stop=threading.Event();self.lock=threading.RLock();self.master={};self.quotes={};self.hist=defaultdict(lambda:deque(maxlen=150));self.books={};self.wanted={};self.depth_status='Connecting to Dhan depth';self.depth_connected=False;self.depth_active=set();self.prewarm=[];self.depth_packets=0;self.full_depth_packets=0;self.error=None;self.connections=0;self.received=0;self.last_received=None;self.lags=deque(maxlen=1000);self.data=None;self.history_cache={};self.history_lock=threading.Lock();self.started=time.monotonic();self.day=None;self.rev=0;self.last_published_packets=-1;self.packet_revision=0;self.publish_ms=None;self.socket_errors={};self.subscribed=0;self.expected_sockets=0;self.last_stock_received=None;self.stock_packets=0;self.index_packets=0;self.last_index_received=None;self.subscribed_keys=set();self.prev_close_days={};self.stage='Not started';self.previous_close_packets=0;self.packet_codes=defaultdict(int);self.invalid_frames=0;self.quote_close_candidates=0;self.quote_close_used=0
+        self.token=os.getenv('DHAN_ACCESS_TOKEN','');self.client=os.getenv('DHAN_CLIENT_ID','');self.stop=threading.Event();self.lock=threading.RLock();self.master={};self.quotes={};self.hist=defaultdict(lambda:deque(maxlen=150));self.books={};self.wanted={};self.depth_status='Connecting to market depth';self.depth_connected=False;self.depth_active=set();self.prewarm=[];self.depth_packets=0;self.full_depth_packets=0;self.error=None;self.connections=0;self.received=0;self.last_received=None;self.lags=deque(maxlen=1000);self.data=None;self.history_cache={};self.history_lock=threading.Lock();self.started=time.monotonic();self.day=None;self.rev=0;self.last_published_packets=-1;self.packet_revision=0;self.publish_ms=None;self.socket_errors={};self.subscribed=0;self.expected_sockets=0;self.last_stock_received=None;self.stock_packets=0;self.index_packets=0;self.last_index_received=None;self.subscribed_keys=set();self.prev_close_days={};self.stage='Not started';self.previous_close_packets=0;self.packet_codes=defaultdict(int);self.invalid_frames=0;self.quote_close_candidates=0;self.quote_close_used=0
         self.quick_books={};self.depth_sort='pct';self.depth_wake=threading.Event();self.master_isins=0;self.nse_full_packets=0
         self.universe_id=None;self.member_count=0;self.membership_info={};self.unmatched_symbols=[];self.cache_path=ROOT/'data_cache'/'dhan_nifty500_last_session.json';self.cached=None;self.cache_write_lock=threading.Lock();self.cache_error=None;self.bootstrap_status='Not requested';self.bootstrap_rows=0;self.cache_started=False;self.cached_rows={}
         self.constituents = []
@@ -368,7 +368,7 @@ class Live:
         while not self.stop.wait(10):self.persist()
     def bootstrap(self,keys):
         # One finite sweep; WebSockets remain the live source. REST rate <=1/sec.
-        day=last_session_day();self.bootstrap_status='Loading last Dhan quote snapshot';staged={};errors=0
+        day=last_session_day();self.bootstrap_status='Loading the last quote snapshot';staged={};errors=0
         for i in range(0,len(keys),1000):
             if self.stop.is_set():return
             batch=keys[i:i+1000]
@@ -380,7 +380,7 @@ class Live:
                     q=snapshot_quote(raw,day,now)
                     if q:staged[(seg,sid)]=q
             except Exception as e:
-                errors+=1;self.bootstrap_status=safe_error('Dhan quote snapshot',e)
+                errors+=1;self.bootstrap_status=safe_error('Quote snapshot',e)
         if self.stop.is_set():return
         # Fill small gaps in an otherwise usable after-hours snapshot from Dhan daily bars.
         missing = [key for key in keys if key[0] == 'NSE_EQ' and key not in staged]
@@ -407,7 +407,7 @@ class Live:
                     h=self.hist[key];actual=self.quotes[key]
                     if not h and actual.get('priceSource') != 'dailyClose':h.append(dict(t=datetime.fromtimestamp(actual['tradeTime'],IST).isoformat(),price=actual['price'],volume=actual.get('volume')))
                 self.mark_quote_changed()
-            self.bootstrap_rows=len(staged);self.bootstrap_status=f'Dhan snapshot: {len(staged)} instruments; {errors} failed batches'
+            self.bootstrap_rows=len(staged);self.bootstrap_status=f'Quote snapshot: {len(staged)} instruments; {errors} failed batches'
 
     def completed_daily_close(self, segment, sid, day):
         prior_day = last_session_day(datetime.combine(day, clock_time.min, IST) - timedelta(seconds=1))
@@ -542,8 +542,8 @@ class Live:
                     h=self.hist[key];point=dict(t=datetime.fromtimestamp(q['tradeTime'],IST).isoformat(),price=q['price'],volume=q.get('volume'))
                     if not h or h[-1]['t']<point['t']:h.append(point)
                     self.mark_quote_changed(key);self.recovery_updates+=1
-            self.recovery_status='Dhan quote check completed'
-        except Exception as e:self.recovery_status=safe_error('Dhan quote check',e)
+            self.recovery_status='Quote check completed'
+        except Exception as e:self.recovery_status=safe_error('Quote check',e)
 
     def recovery_loop(self):
         while not self.stop.is_set():
@@ -576,20 +576,20 @@ class Live:
             threading.Thread(target=self.token_service.run, args=(self.stop,), daemon=True).start()
         elif self.credentials() is None:
             self.stage = 'Credentials missing'
-            self.error = 'Set PROFNITT_API_KEY or DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN'
+            self.error = 'Market data credentials are missing'
             return
-        self.stage='Loading Dhan instrument master'
+        self.stage='Loading the instrument directory'
         threading.Thread(target=self.run,daemon=True).start()
     def run(self):
         while self.credentials() is None:
-            self.stage = 'Waiting for ProfNITT Dhan token'
+            self.stage = 'Waiting for market data credentials'
             if self.stop.wait(.5):return
         # Resolve the official membership before opening any market subscriptions.
         while not self.stop.is_set():
             try:
                 self.stage='Loading Nifty 500 constituents'
                 members,info=load_constituents(ROOT,tls());self.member_count=len(members);self.membership_info=info
-                self.stage='Matching Nifty 500 to Dhan instrument master'
+                self.stage='Matching Nifty 500 instruments'
                 master = load_master()
                 eligible, unmatched = restrict_master(master, members)
                 credentials = self.credentials()
@@ -609,7 +609,7 @@ class Live:
                     self.master = eligible
                     self.unmatched_symbols = unmatched
                     self.constituents = directory
-                if not any(k[0]=='NSE_EQ' for k in self.master):raise ValueError('No Nifty 500 instruments matched Dhan')
+                if not any(k[0]=='NSE_EQ' for k in self.master):raise ValueError('No Nifty 500 instruments matched the feed')
                 self.universe_id=fingerprint(members);self.error=None;break
             except Exception as e:
                 self.error='Nifty 500 setup failed: '+(str(e) if isinstance(e,ValueError) else type(e).__name__);self.stop.wait(15)
@@ -754,7 +754,7 @@ class Live:
                         fields={**fields,'previousClose':candidate,'previousCloseSource':'intradayQuoteClose'}
                         self.prev_close_days[key]=day;self.quote_close_used+=1
                 self.quote_arrivals[key]=now
-                self.received+=1;self.last_received=now;self.stage='Receiving Dhan market packets'
+                self.received+=1;self.last_received=now;self.stage='Receiving market data'
                 if key[0]=='IDX_I':self.index_packets+=1;self.last_index_received=now
                 else:self.stock_packets+=1
                 if new_trade:
@@ -936,7 +936,7 @@ class Live:
             if not closed and (not book or not fresh(book)) and time.monotonic()-self.book_attempts.get(key,-1e9)>=8:
                 self.recovery_wake.set()
             if not book:
-                reason='Regular market closed · no cached order book' if closed else (self.depth_status if segment=='NSE_EQ' else 'Waiting for Dhan Full mode packets')
+                reason='Regular market closed · no cached order book' if closed else (self.depth_status if segment=='NSE_EQ' else 'Waiting for full-depth updates')
                 return {'status':'closed' if closed else 'waiting','levels':levels,'reason':reason}
             bid_time=book.get('bidTime',0);ask_time=book.get('askTime',0);age=max(0,now-min(bid_time,ask_time))
             bids=sorted(book['bids'],key=lambda x:-x['price']);asks=sorted(book['asks'],key=lambda x:x['price']);b=sum(x['quantity'] for x in bids);a=sum(x['quantity'] for x in asks)
@@ -945,7 +945,7 @@ class Live:
             stale=not fresh(book)
             source=book.get('source','websocket')
             status='closed' if closed else 'delayed' if stale else 'quiet' if source=='rest' and book.get('unchanged') else 'updated'
-            reason='Crossed book · awaiting coherent bid and ask' if crossed else 'Latest Dhan snapshot; visible orders unchanged' if status=='quiet' else 'Latest Dhan REST snapshot' if source=='rest' else None
+            reason='Crossed book · awaiting coherent bid and ask' if crossed else 'Latest snapshot · visible orders unchanged' if status=='quiet' else 'Latest REST snapshot' if source=='rest' else None
             totals = self.book_totals(book)
             buy, sell = totals.get('totalBuyQty', b), totals.get('totalSellQty', a)
             return dict(status=status,levels=levels,source=source,bids=bids,asks=asks,**totals,imbalance=(buy-sell)/(buy+sell) if buy+sell and not crossed else None,spread=spread if not crossed else None,bidBlock=max(bids,key=lambda x:x['quantity'],default=None),askBlock=max(asks,key=lambda x:x['quantity'],default=None),ageSeconds=round(age,1),timestamp=datetime.fromtimestamp(min(bid_time,ask_time),IST).isoformat(),reason=reason)
@@ -1008,7 +1008,7 @@ class Live:
                             self.books[key] = {**fields['depth5'], 'levels': 5, 'source': 'websocket',
                                                'bidTime': stamp, 'askTime': stamp}
                             self.depth_packets += 1
-                            self.depth_status = 'Receiving Dhan five-level books'
+                            self.depth_status = 'Receiving five-level books'
                         backoff=2
             except Exception as e:
                 with self.lock:self.depth_status=safe_error('Depth feed',e)
@@ -1124,7 +1124,7 @@ class Live:
                 return {'status': 'updated', 'candles': candles, 'nextBefore': next_before}
             except (AttributeError, KeyError, TypeError, ValueError, OSError, HTTPReadError, OverflowError) as exc:
                 return {'status': 'unavailable', 'candles': [], 'nextBefore': None,
-                        'reason': safe_error('Dhan historical API', exc)}
+                        'reason': safe_error('Historical data', exc)}
 
         def lifetime(result):
             if result['status'] != 'updated':
@@ -1233,7 +1233,7 @@ class Live:
                                  high=h, low=l, close=c, volume=volume, kind='minuteClose')
             return {'status':'updated', 'history':[points[t] for t in sorted(points)]}
         except Exception as e:
-            return {'status':'unavailable', 'history':[], 'reason':safe_error('Dhan historical API', e)}
+            return {'status':'unavailable', 'history':[], 'reason':safe_error('Historical data', e)}
 
     def stock(self,segment,sid):
         key=(segment,sid)

@@ -7,7 +7,7 @@ export function OrderBook({row,book}){
   const bids=book?.bids?.slice(0,5)||[],asks=book?.asks?.slice(0,5)||[];
   const max=Math.max(1,...bids.map(x=>x.quantity),...asks.map(x=>x.quantity));
   const {bid,ask,buyPct,sellPct,imbalance,full}=depthQuantities({ ...book, bids, asks });
-  const basis=full?'Total pending quantities reported by Dhan':'Visible five-level quantities';
+  const basis=full?'Total pending quantities':'Visible five-level quantities';
   const pct=x=>x==null?'—':`${x.toFixed(2)}%`;
   const status=({delayed:'Delayed',quiet:'Unchanged',closed:'Market closed',waiting:'Connecting',unavailable:'Unavailable'})[book?.status];
   return <section className="depth-panel">

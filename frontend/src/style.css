@@ -203,8 +203,8 @@
 }
 .historical-footer:empty{display:none}
 .historical-footer button{margin-left:auto}
-.historical-attribution{display:block;margin-top:7px;color:#99a2b6;font-size:9px}
-.historical-attribution a{color:inherit}
+.site-notices{padding:8px 2px 0;text-align:right;font-size:11px}
+.site-notices a{color:#b9adbe}
 .historical-empty{
   display:grid;place-items:center;min-height:145px;padding:12px;text-align:center;color:#adb6cc;
   background:#10121a;border:1px solid #303547;border-radius:7px;font-size:12px;

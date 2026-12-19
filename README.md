@@ -27,7 +27,7 @@ PROFNITT_TOKEN_URL=https://tools-website-m58b.vercel.app/api/dhan/token
 
 The backend fetches a client ID and token at startup, keeps them in memory, and checks for a new token near expiry and after 07:30 IST each day. It reconnects the quote and order-book feeds when credentials change. The token service runs on ProfNITT's infrastructure, so the Render backend can use this on the free tier.
 
-During setup, existing manual Dhan credentials remain available until the first usable ProfNITT token arrives. On `/api/dhan/status`, check for `credentialSource: profnitt`, `tokenServiceStatus: Active`, and a future `tokenExpiresAt`. Verify the quote and order-book feeds during market hours before removing the old Dhan environment variables.
+During setup, existing manual Dhan credentials remain available until the first usable ProfNITT token arrives. On `/api/feed/status`, check for `credentialSource: profnitt`, `tokenServiceStatus: Active`, and a future `tokenExpiresAt`. Verify the quote and order-book feeds during market hours before removing the old Dhan environment variables.
 
 ### Nifty 500 membership
 
@@ -36,7 +36,7 @@ The backend loads the official index constituent CSV at startup and caches it fo
 - https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv
 - https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv
 
-It matches NSE symbols and series to Dhan security IDs and selects one listing per constituent, including official members in the `RR` series. When matches are missing, it checks Dhan's detailed NSE instrument master and resolves a series mismatch only if the symbol and ISIN agree. Temporary corporate-action membership counts can vary slightly from 500. The count is validated and partial/invalid files are rejected. Unmatched securities are omitted and reported in `/api/dhan/status`; they are never replaced with non-constituents. A previously validated local membership file can be reused if the download fails (diagnostics mark it stale). Restart the backend to refresh membership after index changes. If no valid list is available, startup retries and does not subscribe to the unrestricted market.
+It matches NSE symbols and series to Dhan security IDs and selects one listing per constituent, including official members in the `RR` series. When matches are missing, it checks Dhan's detailed NSE instrument master and resolves a series mismatch only if the symbol and ISIN agree. Temporary corporate-action membership counts can vary slightly from 500. The count is validated and partial/invalid files are rejected. Unmatched securities are omitted and reported in `/api/feed/status`; they are never replaced with non-constituents. A previously validated local membership file can be reused if the download fails (diagnostics mark it stale). Restart the backend to refresh membership after index changes. If no valid list is available, startup retries and does not subscribe to the unrestricted market.
 
 Open **Browse Nifty 500 stocks** to search the full official list by symbol, company name, or ISIN. Every constituent can be opened, including listings whose NSE quote is unavailable. Movers and breadth use listings with rankable quotes. HFCL's detail view includes its company profile and NSE and BSE listing links. Quotes for the dashboard use the NSE listing.
 
@@ -100,7 +100,7 @@ Expand **Company info** in an eligible stock's detail view to see the company ov
 
 ## Diagnostics
 
-http://127.0.0.1:3000/api/dhan/status exposes membership coverage, connection and packet counters, `lastRankingMs`, and `medianTradeAgeMs`. Use `nseFeedMode` to confirm the subscription mode. `latestEquityTradeAgeMs` measures the age of the newest equity trade seen on the WebSocket, even when REST recovery already has a newer price. `lastStockPacketAgeMs` measures time since the last valid equity packet arrived. Trade age is measured from Dhan's second-resolution trade time to backend receipt of an equity trade update. Identical trade fields in depth updates are excluded. The quote field `quoteReceivedAt` records backend receipt in epoch milliseconds when the last price or trade time changes. Compare it with local receipt on a synchronized clock to measure the delay added after ingestion. No credentials are logged.
+http://127.0.0.1:3000/api/feed/status exposes membership coverage, connection and packet counters, `lastRankingMs`, and `medianTradeAgeMs`. Use `nseFeedMode` to confirm the subscription mode. `latestEquityTradeAgeMs` measures the age of the newest equity trade seen on the WebSocket, even when REST recovery already has a newer price. `lastStockPacketAgeMs` measures time since the last valid equity packet arrived. Trade age is measured from Dhan's second-resolution trade time to backend receipt of an equity trade update. Identical trade fields in depth updates are excluded. The quote field `quoteReceivedAt` records backend receipt in epoch milliseconds when the last price or trade time changes. Compare it with local receipt on a synchronized clock to measure the delay added after ingestion. No credentials are logged.
 
 ## Tests
 

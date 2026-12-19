@@ -28,7 +28,7 @@ function Candles({ candles, symbol, interval, formatPrice }) {
         background: { type: ColorType.Solid, color: '#10121a' },
         textColor: '#a5adbd',
         fontFamily: 'system-ui, sans-serif',
-        attributionLogo: true,
+        attributionLogo: false,
       },
       crosshair: { mode: CrosshairMode.Normal },
       grid: { vertLines: { color: '#20242e' }, horzLines: { color: '#20242e' } },
@@ -101,7 +101,7 @@ function HistorySeries({ api, row, interval, formatPrice }) {
         const response = await fetch(`${api}/api/chart-history?${params}`, { signal: controller.signal });
         if (!response.ok) throw new Error('History request failed');
         const page = await response.json();
-        if (page.status !== 'updated') throw new Error('Dhan candle history unavailable');
+        if (page.status !== 'updated') throw new Error('Candle history unavailable');
         if (controller.signal.aborted) return;
         setHistory(previous => {
           const byTime = new Map((previous?.candles ?? []).map(bar => [bar.time, bar]));
@@ -123,9 +123,9 @@ function HistorySeries({ api, row, interval, formatPrice }) {
     <>
       {candles.length > 0
         ? <Candles candles={candles} symbol={symbol} interval={interval} formatPrice={formatPrice} />
-        : <div className="historical-empty" role="status">{isLoading ? 'Loading Dhan candles…'
-          : status === 'error' ? 'Dhan candle history is temporarily unavailable.'
-            : 'Dhan returned no candles for this date range.'}</div>}
+        : <div className="historical-empty" role="status">{isLoading ? 'Loading candles…'
+          : status === 'error' ? 'Candle history is temporarily unavailable.'
+            : 'No candles are available for this date range.'}</div>}
       <div className="historical-footer">
         {candles.length > 0 && <span>{calendarDay.format(candles[0].time * 1000)} – {calendarDay.format(candles.at(-1).time * 1000)}</span>}
         {status === 'error'
@@ -149,8 +149,6 @@ export default function HistoricalPriceChart({ api, row, formatPrice }) {
         </div>
       </div>
       <HistorySeries key={interval} api={api} row={row} interval={interval} formatPrice={formatPrice} />
-      <small className="historical-attribution"><a href="/lightweight-charts.LICENSE.txt"
-        target="_blank" rel="noopener">TradingView Lightweight Charts™</a> © 2025 TradingView, Inc.</small>
     </section>
   );
 }

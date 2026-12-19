@@ -1,4 +1,4 @@
-// Dhan Full packets expose pending quantities across the book, unlike the
+// Full quote packets expose pending quantities across the book, unlike the
 // displayed top price levels. Never use the number of orders as quantity.
 export function depthQuantities(book) {
   const sum = levels => (levels || []).reduce((total, level) => {

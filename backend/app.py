@@ -84,7 +84,7 @@ def market_snapshot():
         info = dict(stage=live.stage, connectedSockets=sockets, expectedSockets=expected,
                     lastStockPacketAgeMs=age, latestEquityTradeAgeMs=trade_age,
                     socketErrors=errors, lastRankingMs=live.publish_ms)
-        body = dict(mode='dhan', source='DhanHQ', status=status, data=data,
+        body = dict(mode='market', source='Market data', status=status, data=data,
                     cached=cached, error=error, stream=info)
         return body, (live.rev, status, cached, error, errors, info['stage'])
 
@@ -103,10 +103,10 @@ def market():
 
 @app.get('/api/health')
 def health():
-    return {'ok': True, 'status': market_snapshot()[0]['status'], 'source': 'DhanHQ'}
+    return {'ok': True, 'status': market_snapshot()[0]['status'], 'source': 'Market data'}
 
 
-@app.get('/api/dhan/status')
+@app.get('/api/feed/status')
 def status():
     return live.status()
 
@@ -144,10 +144,10 @@ def company_info(segment: str, id: int):
     if not eligible:
         raise HTTPException(404, 'Stock is outside the Nifty 500 universe')
     if feed.credentials() is None:
-        raise HTTPException(503, 'Dhan credentials are unavailable')
+        raise HTTPException(503, 'Market data credentials are unavailable')
     data = feed.company_info(segment, id)
     if data is None:
-        raise HTTPException(502, 'Company information is unavailable from Dhan')
+        raise HTTPException(502, 'Company information is temporarily unavailable')
     return data
 
 

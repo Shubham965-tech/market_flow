@@ -18,10 +18,10 @@ class StreamTest(unittest.TestCase):
             key,fields=parse_quote(raw);self.live.ingest(key,fields)
         self.live.publish()
     def test_no_fallback(self):
-        self.live.error='Dhan credentials missing'
+        self.live.error='Market data credentials are missing'
         with patch.object(self.live,'start'),TestClient(server.app) as c:
             with c.websocket_connect('/ws/market') as w:
-                b=w.receive_json();self.assertEqual(b['source'],'DhanHQ');self.assertEqual(b['status'],'error');self.assertIsNone(b['data'])
+                b=w.receive_json();self.assertEqual(b['source'],'Market data');self.assertEqual(b['status'],'error');self.assertIsNone(b['data'])
 
     def test_nse_quote_subscriptions_are_batched_and_preserve_ticker_indices(self):
         from unittest.mock import Mock
@@ -73,7 +73,8 @@ class StreamTest(unittest.TestCase):
                 time.sleep(.8)
                 self.live.ingest(('NSE_EQ',1333),dict(price=104,tradeTime=int(time.time()),volume=61000,atp=101));self.live.publish()
                 self.assertEqual(w.receive_json()['data']['advances'][0]['price'],104)
-                self.assertEqual(c.get('/api/dhan/status').json()['previousClosePackets'],2)
+                self.assertEqual(c.get('/api/feed/status').json()['previousClosePackets'],2)
+                self.assertEqual(c.get('/api/dhan/status').status_code, 404)
     def test_compact_stream_push_and_refresh(self):
         self.seed()
         with patch.object(self.live,'start'),TestClient(server.app) as c:

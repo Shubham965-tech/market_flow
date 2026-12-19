@@ -54,7 +54,7 @@ function CompanyInfoContent({ url }) {
   if (result.error) {
     return (
       <div className="company-info-error">
-        <p role="status">Company information unavailable from Dhan.</p>
+        <p role="status">Company information is temporarily unavailable.</p>
         <button type="button" onClick={() => { setResult(null); setAttempt(value => value + 1); }}>Retry</button>
       </div>
     );

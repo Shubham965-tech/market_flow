@@ -62,8 +62,6 @@ function FlowTooltip({ entry, id, position, formatPrice, formatPercent }) {
       <dl>
         {Number.isFinite(row.displacement) && <>
           <dt>Displacement</dt><dd>{formatDisplacement(row.displacement)}</dd>
-          <dt>{row.adr20Fallback ? 'ADR fallback' : `ADR (${row.adr20Sessions} sessions)`}</dt>
-          <dd>{formatPercent(row.adr20).replace(/^\+/, '')}</dd>
         </>}
         {fromOpen !== null && <><dt>From open</dt><dd>{formatPercent(row.fromOpen ?? fromOpen)}</dd></>}
         {Number.isFinite(row.momentum) && momentumMinutes > 0 && <>

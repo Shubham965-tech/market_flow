@@ -1,4 +1,5 @@
-import React, { useId, useMemo, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { FLOW_HEIGHT, FLOW_WIDTH, flowCurveY, flowRankLabel, layoutFlow, nearestFlowCurve } from './flow-layout.js';
 
 const ranking = { pct: 'Change %', value: 'Traded value', volume: 'Volume' };
@@ -7,11 +8,50 @@ function FlowTooltip({ entry, sort, id, position, formatPrice, formatPercent }) 
   const { row, side, rank } = entry;
   const fromOpen = row.open > 0 && Number.isFinite(row.price) ? (row.price / row.open - 1) * 100 : null;
   const momentumMinutes = Math.round(row.momentumSeconds / 60);
-  const anchor = position
-    ? { '--tip-left': `${position.x}px`, '--tip-top': `${position.y}px` }
-    : { '--tip-left': '100%', '--tip-top': `calc(${entry.y / FLOW_HEIGHT * 100}% + 10px)` };
-  return (
-    <div className="flow-tooltip" role="tooltip" id={id} style={anchor}>
+  const tooltip = useRef(null);
+
+  useLayoutEffect(() => {
+    const element = tooltip.current;
+    const screen = document.documentElement;
+    const gap = 12, inset = 8;
+    let { x, y } = position;
+    let width, height;
+    const axis = (point, size, available) => {
+      const near = point + gap;
+      const offset = near + size <= available - inset ? near : point - size - gap;
+      return Math.max(inset, Math.min(offset, available - size - inset));
+    };
+    const place = () => {
+      const left = axis(x, width, screen.clientWidth);
+      const top = axis(y, height, screen.clientHeight);
+      element.style.transform = `translate(${left}px, ${top}px)`;
+    };
+    const measure = () => {
+      width = element.offsetWidth;
+      height = element.offsetHeight;
+      place();
+    };
+    const follow = event => {
+      if (event.pointerType === 'touch') return;
+      x = event.clientX;
+      y = event.clientY;
+      place();
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    window.addEventListener('resize', measure);
+    if (position.follow) window.addEventListener('pointermove', follow, { passive: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+      if (position.follow) window.removeEventListener('pointermove', follow);
+    };
+  }, [position]);
+
+  return createPortal(
+    <div className="flow-tooltip" role="tooltip" id={id} ref={tooltip}>
       <div className="flow-tooltip-title">
         <strong>{row.symbol}</strong>
         <span className={side}>{flowRankLabel(entry)}</span>
@@ -30,7 +70,7 @@ function FlowTooltip({ entry, sort, id, position, formatPrice, formatPercent }) 
           <dt>~{momentumMinutes}m change</dt><dd>{formatPercent(row.momentum)}</dd>
         </>}
       </dl>
-    </div>
+    </div>, document.body
   );
 }
 
@@ -50,29 +90,23 @@ const FlowLines = React.memo(function FlowLines({ curves, reduced }) {
     return curve.row.id === next.row.id && curve.path === next.path && curve.side === next.side && curve.rank === next.rank;
   }));
 
-export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, gridHoverId, onHighlight, onSelect, formatPrice, formatPercent }) {
-  const viewport = useRef(null);
+export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, gridHover, onHighlight, onSelect, formatPrice, formatPercent }) {
   const svg = useRef(null);
   const lastInspected = useRef(null);
   const geometryCache = useRef(new Map());
   const tooltipId = useId();
-  const [position, setPosition] = useState({ x: 8, y: 8 });
+  const [position, setPosition] = useState({ x: 8, y: 8, follow: false });
   const curves = useMemo(() => layoutFlow(groups, geometryCache.current), [groups]);
   const active = activeId == null ? null : curves.find(curve => curve.row.id === activeId);
-  const fromGrid = gridHoverId == null ? null : curves.find(curve => curve.row.id === gridHoverId);
+  const fromGrid = gridHover ? curves.find(curve => curve.row.id === gridHover.id) : null;
   const highlighted = fromGrid ?? active;
   const pending = groups.pending.length;
 
-  const highlight = (entry, clientX, clientY) => {
-    if (entry?.row.id === activeId || (!entry && activeId == null)) return;
+  const highlight = (entry, x, y, follow) => {
+    if (entry ? entry.row.id === activeId && follow === position.follow : activeId == null) return;
     if (entry) {
       lastInspected.current = entry.row.id;
-      const bounds = viewport.current.getBoundingClientRect();
-      const y = clientY - bounds.top;
-      setPosition({
-        x: clientX - bounds.left + 12,
-        y: y > bounds.height - 155 ? y - 145 : y + 14,
-      });
+      setPosition({ x, y, follow });
     }
     onHighlight(entry?.row.id ?? null);
   };
@@ -91,7 +125,7 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
     const labelX = 382;
     const labelY = flowCurveY(entry, labelX);
     const bounds = svg.current.getBoundingClientRect();
-    highlight(entry, bounds.left + bounds.width * labelX / FLOW_WIDTH, bounds.top + labelY / FLOW_HEIGHT * bounds.height);
+    highlight(entry, bounds.left + bounds.width * labelX / FLOW_WIDTH, bounds.top + labelY / FLOW_HEIGHT * bounds.height, false);
   };
 
   const navigate = event => {
@@ -117,14 +151,14 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
         <span className="down"><i /> Bearish <b>{groups.down.length}</b></span>
         {pending > 0 && <span><i /> Awaiting quote <b>{pending}</b></span>}
       </div>
-      <div className="flow-viewport" ref={viewport}>
+      <div className="flow-viewport">
         <svg ref={svg} className="flow-svg" viewBox={`0 0 ${FLOW_WIDTH} ${FLOW_HEIGHT}`} preserveAspectRatio="none"
           role="group" tabIndex={curves.length ? 0 : undefined}
           aria-label={`Nifty 500 network, ${curves.length} stock curves. Use arrow keys to inspect and Enter to open a stock.`}
           aria-describedby={highlighted ? tooltipId : undefined}
           onPointerMove={event => {
             if (event.pointerType === 'touch') return;
-            highlight(pointedCurve(event), event.clientX, event.clientY);
+            highlight(pointedCurve(event), event.clientX, event.clientY, true);
           }}
           onPointerLeave={() => { if (document.activeElement !== svg.current) onHighlight(null); }}
           onClick={event => {
@@ -156,7 +190,7 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
               strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           </g>}
         </svg>
-        {highlighted && <FlowTooltip entry={highlighted} sort={sort} id={tooltipId} position={fromGrid ? null : position}
+        {highlighted && <FlowTooltip entry={highlighted} sort={sort} id={tooltipId} position={fromGrid ? gridHover.position : position}
           formatPrice={formatPrice} formatPercent={formatPercent} />}
       </div>
     </div>

@@ -136,9 +136,9 @@ const Card = React.memo(function Card({ row, i, side, onClick, onHover, highligh
     : `Last trade ${time(row.timestamp)} IST`);
   return (
     <div className="stock-wrap" onPointerEnter={event => {
-      if (row && event.pointerType !== 'touch') onHover(row.id, true);
+      if (row && event.pointerType !== 'touch') onHover(row.id, { x: event.clientX, y: event.clientY, follow: true });
     }} onPointerLeave={event => {
-      if (row && event.pointerType !== 'touch') onHover(row.id, false);
+      if (row && event.pointerType !== 'touch') onHover(row.id, null);
     }}>
       <button
         type="button"
@@ -259,9 +259,9 @@ function App() {
   const [selected, setSelected] = useState(null);
   const [reduced, setReduced] = useState(false);
   const [activeFlowId, setActiveFlowId] = useState(null);
-  const [hoveredCardId, setHoveredCardId] = useState(null);
-  const onCardHover = useCallback((id, hovered) => {
-    setHoveredCardId(current => hovered ? id : current === id ? null : current);
+  const [hoveredCard, setHoveredCard] = useState(null);
+  const onCardHover = useCallback((id, position) => {
+    setHoveredCard(current => position ? { id, position } : current?.id === id ? null : current);
   }, []);
   const openFromFlow = useCallback(row => {
     setActiveFlowId(null);
@@ -313,13 +313,13 @@ function App() {
   const { up, down } = top;
 
   const inGrid = id => id != null && (up.some(row => row.id === id) || down.some(row => row.id === id));
-  const gridHoverId = !selected && inGrid(hoveredCardId) ? hoveredCardId : null;
+  const gridHover = !selected && inGrid(hoveredCard?.id) ? hoveredCard : null;
   useEffect(() => {
-    if (hoveredCardId != null && gridHoverId == null) {
-      setHoveredCardId(current => current === hoveredCardId ? null : current);
+    if (hoveredCard && !gridHover) {
+      setHoveredCard(current => current === hoveredCard ? null : current);
     }
-  }, [hoveredCardId, gridHoverId]);
-  const highlightedId = gridHoverId ?? activeFlowId;
+  }, [hoveredCard, gridHover]);
+  const highlightedId = gridHover?.id ?? activeFlowId;
   const flowActive = inGrid(highlightedId);
   const total = breadth.Total || 0;
 
@@ -372,7 +372,7 @@ function App() {
           {response?.indicesError && <small className="sector-note">Sector data delayed</small>}
         </aside>
 
-        <Flow groups={groups} sort={sort} reduced={reduced} activeId={activeFlowId} gridHoverId={gridHoverId}
+        <Flow groups={groups} sort={sort} reduced={reduced} activeId={activeFlowId} gridHover={gridHover}
           onHighlight={setActiveFlowId} onSelect={openFromFlow} formatPrice={money} formatPercent={percent} />
 
         <div className="groups" data-flow-active={flowActive || undefined}>

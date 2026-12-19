@@ -239,7 +239,7 @@
 .flow-counts .down{--flow-dot:#a381e1}
 .flow-counts i{display:inline-block;width:5px;height:5px;margin-right:3px;border-radius:50%;background:var(--flow-dot);vertical-align:1px}
 .flow-counts b{color:#f0e8f5}
-.flow-viewport{position:relative;flex:1;min-height:0;overflow:hidden;border:1px solid #28232d;border-radius:7px}
+.flow-viewport{flex:1;min-height:0;overflow:hidden;border:1px solid #28232d;border-radius:7px}
 .flow-viewport .flow-svg{display:block;cursor:crosshair;overflow:hidden}
 .flow-viewport .flow-svg:focus-visible{outline:1px solid #f3a1db;outline-offset:-2px}
 .flow-svg .up{--flow-color:#e34b97;--flow-highlight:#ff9bd2}
@@ -256,9 +256,8 @@
 .flow-highlight .flow-halo{stroke-width:6;stroke-opacity:.4;vector-effect:non-scaling-stroke}
 .flow-highlight .flow-highlight-line{stroke:var(--flow-highlight);stroke-width:2.4;vector-effect:non-scaling-stroke}
 .flow-tooltip{
-  position:absolute;z-index:2;pointer-events:none;width:min(212px,calc(100% - 16px));
-  left:clamp(8px,var(--tip-left),max(8px,calc(100% - 220px)));
-  top:clamp(8px,var(--tip-top),max(8px,calc(100% - 156px)));
+  position:fixed;inset:0 auto auto 0;z-index:9;pointer-events:none;
+  width:min(212px,calc(100% - 16px));max-height:calc(100vh - 16px);overflow:hidden;
   display:grid;gap:5px;padding:9px 10px;border:1px solid #62526f;border-radius:9px;
   background:#19151f;color:#f0e8f5;box-shadow:0 8px 20px #0009;font-size:11px;font-variant-numeric:tabular-nums;
 }

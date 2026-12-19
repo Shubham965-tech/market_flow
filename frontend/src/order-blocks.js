@@ -3,6 +3,11 @@ export const ORDER_BLOCK_INTERVAL = 5 * MINUTE;
 const PUBLICATION_GRACE = 3_000;
 const BASELINE_BARS = 5;
 const ORIGIN_BARS = 3;
+const DAY_SECONDS = 86_400;
+const IST_OFFSET = 19_800;
+const NSE_OPEN = 33_300;
+const NSE_CLOSE = 55_800;
+const CHART_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '1H': 3600, '1D': DAY_SECONDS };
 
 export function expectedCandleClose(nowMs) {
   return Math.floor((nowMs - PUBLICATION_GRACE) / MINUTE) * MINUTE;
@@ -42,7 +47,6 @@ export function formingOrderBlockCandle(analysis, forming, nowMs = Date.now()) {
 }
 
 function swingAt(left, pivot, right) {
-  if (!left || pivot.ms - left.ms !== ORDER_BLOCK_INTERVAL || right.ms - pivot.ms !== ORDER_BLOCK_INTERVAL) return [];
   const levels = [];
   if (pivot.high >= left.high && pivot.high >= right.high && (pivot.high > left.high || pivot.high > right.high)) {
     levels.push({ side: 'high', price: pivot.high });
@@ -72,7 +76,7 @@ function breakoutBlock(baseline, candle, swung) {
   const averageVolume = volumes.every(Number.isFinite) ? volumes.reduce((a, b) => a + b, 0) / volumes.length : 0;
   return {
     side: bullish ? 'buy' : 'sell', low: origin.low, high: origin.high,
-    originAt: origin.t, confirmedAt: candle.t, confirmedMs: candle.ms,
+    originAt: origin.originAt ?? origin.t, confirmedAt: candle.t, confirmedMs: candle.ms,
     originVolume: origin.volume, relativeVolume: averageVolume > 0 && Number.isFinite(origin.volume)
       ? origin.volume / averageVolume : null,
     displacement: hasGap ? 'Fair value gap' : 'Range expansion',
@@ -83,9 +87,6 @@ export function findOrderBlocks(history, day) {
   const minutes = completedMinutes(history, day);
   const candles = [];
   let unfinished = [];
-  let run = [];
-  let blocks = [];
-  let levels = [];
   for (const minute of minutes) {
     if (unfinished.length && minute.ms !== unfinished.at(-1).ms + MINUTE) unfinished = [];
     unfinished.push(minute);
@@ -94,16 +95,30 @@ export function findOrderBlocks(history, day) {
     const group = unfinished;
     unfinished = [];
     if (group.length !== 5 || group[0].ms !== minute.ms - 4 * MINUTE) continue;
-    const candle = aggregate(group, minute.ms, minute.t);
-    candles.push(candle);
-    if (candle.ms - (run.at(-1)?.ms ?? 0) !== ORDER_BLOCK_INTERVAL) {
-      run = [];
+    candles.push(aggregate(group, minute.ms, minute.t));
+  }
+  const { blocks, levels, runLength } = analyzeCandles(candles, (left, right) => right.ms - left.ms === ORDER_BLOCK_INTERVAL);
+  const latestMs = minutes.at(-1)?.ms;
+  // At an incomplete five-minute close, earlier zones cannot be assessed safely.
+  const expectedStructure = Math.floor(latestMs / ORDER_BLOCK_INTERVAL) * ORDER_BLOCK_INTERVAL;
+  const structureFresh = expectedStructure === candles.at(-1)?.ms;
+  return { day, blocks: structureFresh ? blocks : [], candles, levels: structureFresh ? levels : [],
+    ready: structureFresh && runLength > BASELINE_BARS, latestMs, unfinished };
+}
+
+function analyzeCandles(candles, consecutive) {
+  let runLength = 0;
+  let blocks = [];
+  let levels = [];
+  for (const [index, candle] of candles.entries()) {
+    if (index && !consecutive(candles[index - 1], candle)) {
+      runLength = 0;
       blocks = [];
       levels = [];
     }
 
     // A pivot becomes available only when the candle on its right closes.
-    levels.push(...swingAt(run.at(-2), run.at(-1), candle));
+    if (runLength >= 2) levels.push(...swingAt(candles[index - 2], candles[index - 1], candle));
     const crossed = levels.filter(level => level.side === 'high' ? candle.close > level.price : candle.close < level.price);
     const lastHigh = levels.findLast(level => level.side === 'high');
     const lastLow = levels.findLast(level => level.side === 'low');
@@ -117,21 +132,47 @@ export function findOrderBlocks(history, day) {
       if (held) block.retestAt = candle.t;
     }
 
-    if (run.length >= BASELINE_BARS) {
-      const candidate = breakoutBlock(run.slice(-BASELINE_BARS), candle, lastSwingBroken);
+    if (runLength >= BASELINE_BARS) {
+      const candidate = breakoutBlock(candles.slice(index - BASELINE_BARS, index), candle, lastSwingBroken);
       if (candidate && !blocks.some(block => block.side === candidate.side && block.originAt === candidate.originAt)) {
         blocks.push(candidate);
       }
     }
-    run.push(candle);
+    runLength++;
   }
+  return { blocks, levels, runLength };
+}
 
-  const latestMs = minutes.at(-1)?.ms;
-  // At an incomplete five-minute close, earlier zones cannot be assessed safely.
-  const expectedStructure = Math.floor(latestMs / ORDER_BLOCK_INTERVAL) * ORDER_BLOCK_INTERVAL;
-  const structureFresh = expectedStructure === run.at(-1)?.ms;
-  return { day, blocks: structureFresh ? blocks : [], candles, levels: structureFresh ? levels : [],
-    ready: structureFresh && run.length > BASELINE_BARS, latestMs, unfinished };
+const sessionStart = time => Math.floor((time + IST_OFFSET) / DAY_SECONDS) * DAY_SECONDS - IST_OFFSET;
+
+export function analyzeChartOrderBlocks(bars, interval, nowMs = Date.now()) {
+  const seconds = CHART_SECONDS[interval];
+  const daily = interval === '1D';
+  const closesAt = time => {
+    const close = sessionStart(time) + NSE_CLOSE;
+    return daily ? close : time < close ? Math.min(time + seconds, close) : time + seconds;
+  };
+  const candles = bars.flatMap(bar => {
+    const ms = closesAt(bar.time) * 1000;
+    return ms <= nowMs ? [{ ...bar, ms, t: new Date(ms).toISOString(),
+      originAt: new Date(bar.time * 1000).toISOString() }] : [];
+  });
+  const consecutive = (left, right) => {
+    if (daily) return true;
+    if (sessionStart(left.time) === sessionStart(right.time)) return right.time - left.time === seconds;
+    // Resume at the exchange open after an ordinary overnight or holiday gap.
+    return closesAt(left.time) === sessionStart(left.time) + NSE_CLOSE
+      && right.time === sessionStart(right.time) + NSE_OPEN;
+  };
+  const { blocks, levels, runLength } = analyzeCandles(candles, consecutive);
+  const latestMs = candles.at(-1)?.ms;
+  const localStart = sessionStart(nowMs / 1000);
+  const passedSeconds = (nowMs - PUBLICATION_GRACE) / 1000 - localStart;
+  const elapsedBars = Math.floor((passedSeconds - NSE_OPEN) / seconds);
+  const expectedClose = daily || elapsedBars < 1 ? 0
+    : (localStart + (passedSeconds >= NSE_CLOSE ? NSE_CLOSE : NSE_OPEN + elapsedBars * seconds)) * 1000;
+  return { blocks, levels, ready: runLength > BASELINE_BARS, latestMs, candles,
+    structureMs: latestMs, expectedClose };
 }
 
 function ahead(levels, side, reference) {
@@ -178,13 +219,14 @@ export function orderBlockChartData(analysis, quote, forming) {
     max: Math.max(price, ...visible.map(candle => candle.high), ...blocks.map(block => block.high)) };
 }
 
-export function orderBlockSetup(analysis, { price, tradeMs, feedStatus, nowMs = Date.now() }) {
+export function orderBlockSetup(analysis, { price, tradeMs, feedStatus, nowMs = Date.now(), expectedStructure }) {
   const { blocks, latestMs, ready } = analysis;
   if (feedStatus === 'closed') return { status: 'closed' };
   if (!ready) return { status: 'collecting' };
-  const expectedStructure = Math.floor((nowMs - PUBLICATION_GRACE) / ORDER_BLOCK_INTERVAL) * ORDER_BLOCK_INTERVAL;
+  const requiredClose = expectedStructure ?? Math.floor((nowMs - PUBLICATION_GRACE) / ORDER_BLOCK_INTERVAL) * ORDER_BLOCK_INTERVAL;
   if (feedStatus !== 'connected' || !Number.isFinite(tradeMs) || !Number.isFinite(price)
-      || latestMs > nowMs || tradeMs > nowMs + PUBLICATION_GRACE || analysis.candles.at(-1).ms < expectedStructure
+      || latestMs > nowMs || tradeMs > nowMs + PUBLICATION_GRACE
+      || (analysis.structureMs ?? analysis.candles.at(-1).ms) < requiredClose
       || nowMs - tradeMs >= 2 * MINUTE) return { status: 'delayed' };
 
   if (!blocks.length) return { status: 'none' };

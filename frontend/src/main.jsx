@@ -1,12 +1,10 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
-import { sortSectors, observedPoints, smoothPath, mergeSessionHistory, rankMovers, nearestPointIndex } from './chart-utils.js';
+import { sortSectors, observedPoints, smoothPath, rankMovers, nearestPointIndex } from './chart-utils.js';
 import { OrderBook } from './OrderBook.jsx';
 import { connectStream } from './stream.js';
 import { applyMarketFrame, applyStockFrame } from './market-state.js';
-import { expectedCandleClose, findOrderBlocks, orderBlockSetup } from './order-blocks.js';
-import { OrderBlockPanel } from './OrderBlockPanel.jsx';
 import { CompanyInfo } from './CompanyInfo.jsx';
 import { StockDirectory } from './StockDirectory.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
@@ -248,53 +246,7 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
   },[initialRow.exchangeSegment,initialRow.securityId]);
   const row=detail?.row||initialRow;
   const feedStatus=detailConnection==='open' && detail ? detail.status : 'stale';
-  const statusRef=useRef(feedStatus);
-  statusRef.current=feedStatus;
   const book=detailConnection==='open'?detail?.book:detail?.book?{...detail.book,status:'delayed'}:{status:'waiting',reason:'Connecting…'};
-  const [history,setHistory]=useState(null);
-  const day=row.timestamp?.slice(0,10);
-  const historyStatus=history?.day===day ? history?.status : 'loading';
-  const backfill=history?.day===day ? history?.points : undefined;
-  useEffect(()=>{
-    if(!row.securityId||!day)return;
-    const controller=new AbortController();
-    let timer;
-    let failures=0;
-    async function refresh(){
-      let delay=60000;
-      try{
-        const response=await fetch(`${API}/api/history?segment=${encodeURIComponent(row.exchangeSegment)}&id=${row.securityId}&day=${day}`,{signal:controller.signal});
-        if(!response.ok)throw new Error('History request failed');
-        const result=await response.json();
-        if(controller.signal.aborted)return;
-        if(result.status!=='updated'||!result.history?.length)throw new Error('History unavailable');
-        setHistory(old=>({day,status:'updated',
-          points:mergeSessionHistory(old?.day===day ? old.points : [],result.history,day)}));
-        failures=0;
-        if(statusRef.current!=='closed'){
-          // Check just after the next minute closes. Retry sooner if publication is late.
-          const now=Date.now();
-          const expected=expectedCandleClose(now);
-          const last=Date.parse(result.history.at(-1).t);
-          const nextMinute=expected+63000-now;
-          delay=last<expected ? Math.min(nextMinute,10000) : nextMinute;
-        }
-      }catch(e){
-        if(controller.signal.aborted)return;
-        setHistory(old=>({day,status:'unavailable',points:old?.day===day ? old.points : undefined}));
-        delay=Math.min(30000,3000*2**Math.min(failures++,4));
-      }
-      if(!controller.signal.aborted)timer=setTimeout(refresh,delay);
-    }
-    refresh();
-    return ()=>{controller.abort();clearTimeout(timer);};
-  },[row.securityId,row.exchangeSegment,day]);
-  const combined=useMemo(()=>mergeSessionHistory(backfill,row.history,day),[row.history,backfill,day]);
-  const blockAnalysis=useMemo(()=>findOrderBlocks(backfill||[],day),[backfill,day]);
-  const setup=orderBlockSetup(blockAnalysis,{
-    price:row.price, tradeMs:Date.parse(row.timestamp), feedStatus:historyStatus==='unavailable' && feedStatus!=='closed' ? 'stale' : feedStatus,
-  });
-  const chartRow={...row,history:combined};
   useEffect(() => {
     const key = e => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', key);
@@ -308,19 +260,22 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
         <button className="close" onClick={onClose} aria-label="Close stock details">×</button>
         <p className="eyebrow">{isHfcl ? 'HFCL Limited (Himachal Futuristic Communications Limited)' : row.name || 'Stock overview'}</p>
         {isHfcl && <p className="stock-profile">Telecom infrastructure and networking technology company based in Gurugram, India.</p>}
-        <OrderBlockPanel setup={setup} analysis={blockAnalysis} row={row} book={book} feedStatus={feedStatus}
-          historyStatus={historyStatus}
-          formatPrice={money} formatTime={time} formatPercent={percent} />
+        <div className="ob-stock">
+          <h1>{row.symbol}</h1>
+          {row.price == null ? <span className="ob-stock-missing">NSE quote unavailable</span> : (
+            <div className="ob-stock-quote" data-price-tone={row.pct > 0 ? 'up' : row.pct < 0 ? 'down' : 'flat'}>
+              <b>₹{money(row.price)}</b>
+              {Number.isFinite(row.pct) && <span>{percent(row.pct)}</span>}
+            </div>
+          )}
+        </div>
+        {row.securityId && <React.Suspense fallback={<p className="muted">Loading candles…</p>}>
+          <HistoricalPriceChart api={API} row={row} formatPrice={money} formatTime={time}
+            book={book} feedStatus={feedStatus} />
+        </React.Suspense>}
         {row.priceSource === 'dailyClose'
           ? <p className="muted">Daily close · {date(row.timestamp)}</p>
           : row.timestamp && <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>}
-        {row.securityId && <React.Suspense fallback={<p className="muted">Loading price chart…</p>}>
-          <HistoricalPriceChart api={API} row={row} formatPrice={money} />
-        </React.Suspense>}
-        <details className="detail-price-history">
-          <summary>Live price history</summary>
-          <div className="detail-chart"><Chart row={chartRow} big /></div>
-        </details>
         <div className="detail-grid">
           {[
             ['Previous close', `₹${money(row.previousClose)}`],

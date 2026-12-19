@@ -1,27 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { OrderBlockChart } from './OrderBlockChart.jsx';
-import { formingOrderBlockCandle, orderBlockPlan } from './order-blocks.js';
+import { orderBlockPlan } from './order-blocks.js';
 import { MAX_DEPTH_AGE, retestDepthLevel, trackRetestDepth } from './order-block-depth.js';
 
 const descriptions = {
-  collecting: 'Collecting completed 5-minute candles.',
   delayed: 'Recent quote or candle data is delayed.',
-  closed: 'Market closed.',
-  unavailable: 'Candle history unavailable. Retrying.',
   retest: 'Retest pending.',
-  testing: 'Price crossed the far edge. Watching the 5-minute close.',
+  testing: 'Price crossed the far edge. Watching the candle close.',
   away: 'Price is away from the zone.',
   none: 'No valid zone near the current price.',
 };
 
-export function OrderBlockPanel({ setup, analysis, row, book, feedStatus, historyStatus, formatPrice, formatTime, formatPercent }) {
+export function OrderBlockPanel({ setup, analysis, row, book, formatPrice, formatTime }) {
   const { status } = setup;
-  const block = setup.block ?? (status === 'closed' || status === 'delayed' ? analysis.blocks.at(-1) : undefined);
   const text = status === 'confirmed'
     ? `Retest confirmed at ${formatTime(setup.block.retestAt)} IST.`
-    : descriptions[status === 'collecting' && historyStatus === 'unavailable' ? 'unavailable' : status];
-  const priceTone = row.pct > 0 ? 'up' : row.pct < 0 ? 'down' : 'flat';
-  const formingCandle = feedStatus === 'connected' ? formingOrderBlockCandle(analysis, row.formingCandle) : null;
+    : descriptions[status];
   const plan = useMemo(() => orderBlockPlan(analysis, setup.block, row.price), [analysis, setup.block, row.price]);
   const watchedBlock = status === 'retest' || status === 'confirmed' ? setup.block : undefined;
   const depth = useMemo(() => retestDepthLevel(book, watchedBlock, row.price), [book, watchedBlock, row.price]);
@@ -34,22 +27,8 @@ export function OrderBlockPanel({ setup, analysis, row, book, feedStatus, histor
   }, [book]);
   const persistentDepth = trackRetestDepth(tracked, depth)?.persistent;
   return (
-    <section className={`order-block order-block-zone--${block?.side ?? 'neutral'}`} aria-labelledby="order-block-title">
-      <div className="ob-stock">
-        <h1>{row.symbol}</h1>
-        {row.price == null ? <span className="ob-stock-missing">NSE quote unavailable</span> : (
-          <div className="ob-stock-quote" data-price-tone={priceTone}>
-            <b>₹{formatPrice(row.price)}</b>
-            {Number.isFinite(row.pct) && <span>{formatPercent(row.pct)}</span>}
-          </div>
-        )}
-      </div>
-      <h2 id="order-block-title">Order blocks <small>5 min candles{formingCandle && ' · Current candle forming'}</small></h2>
-      <OrderBlockChart analysis={analysis} formingCandle={formingCandle} highlightedBlock={block}
-        symbol={row.symbol} price={row.price} tradeAt={row.timestamp} targets={plan?.targets}
-        dailyClose={row.priceSource === 'dailyClose'} liveQuote={feedStatus === 'connected'}
-        formatPrice={formatPrice} formatTime={formatTime} />
-      <p aria-live="polite">{text}</p>
+    <div className={`ob-context order-block-zone--${setup.block?.side ?? 'neutral'}`}>
+      {text && <p aria-live="polite">{text}</p>}
       {(status === 'confirmed' || persistentDepth) && (
         <p>{persistentDepth ? `Persistent ${depth.side} at ₹${formatPrice(depth.price)} inside the zone.` : 'Live depth unverified.'}</p>
       )}
@@ -67,6 +46,6 @@ export function OrderBlockPanel({ setup, analysis, row, book, feedStatus, histor
           </dl>
         </section>
       )}
-    </section>
+    </div>
   );
 }

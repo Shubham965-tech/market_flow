@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  expectedCandleClose, findOrderBlocks, formingOrderBlockCandle, orderBlockChartData, orderBlockPlan, orderBlockSetup,
+  analyzeChartOrderBlocks, expectedCandleClose, findOrderBlocks, formingOrderBlockCandle, orderBlockChartData,
+  orderBlockPlan, orderBlockSetup,
 } from '../src/order-blocks.js';
 
 const day = '2026-12-04';
@@ -155,4 +156,44 @@ test('the chart includes bullish and bearish zones from different origins at the
   assert.ok(Date.parse(chart.blocks[0].originAt) < Date.parse(chart.blocks[1].originAt));
   assert.equal(chart.support, 106);
   assert.equal(chart.resistance, 118);
+});
+
+test('native 15-minute, hourly and daily bars produce zones only after their own close', () => {
+  const friday = Date.parse('2026-12-04T09:15:00+05:30') / 1000;
+  const monday = Date.parse('2026-12-07T09:15:00+05:30') / 1000;
+  const makeBars = (groups, times) => groups.map(([open, high, low, close], index) =>
+    ({ time: times[index], open, high, low, close, volume: 100 }));
+  const daily = [
+    '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-07',
+    '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11',
+  ].map(day => Date.parse(`${day}T00:00:00+05:30`) / 1000);
+  const cases = [
+    ['15m', prices.map((_, index) => friday + index * 900), 900],
+    ['1H', prices.map((_, index) => index < 7 ? friday + index * 3600 : monday + (index - 7) * 3600), 3600],
+    ['1D', daily, 55_800],
+  ];
+  for (const [interval, times, length] of cases) {
+    const bars = makeBars(prices, times);
+    const close = (times.at(-1) + length) * 1000;
+    assert.equal(analyzeChartOrderBlocks(bars, interval, close - 1).blocks.length, 0);
+    const result = analyzeChartOrderBlocks(bars, interval, close);
+    assert.deepEqual(result.blocks.map(block => [block.side, block.low, block.high]), [['buy', 100, 103.5]]);
+    assert.equal(result.latestMs, close);
+    assert.equal(Date.parse(result.blocks[0].originAt), times[7] * 1000);
+    assert.equal(Date.parse(result.blocks[0].confirmedAt), close);
+    assert.deepEqual(analyzeChartOrderBlocks(makeBars(prices.map(reflect), times), interval, close)
+      .blocks.map(block => [block.side, block.low, block.high]), [['sell', 96.5, 100]]);
+  }
+});
+
+test('a missing intraday bar resets structure and a partial closing hour is complete at market close', () => {
+  const friday = Date.parse('2026-12-04T09:15:00+05:30');
+  const bars = prices.map(([open, high, low, close], index) =>
+    ({ time: (friday + index * 900_000) / 1000, open, high, low, close }));
+  bars.splice(4, 1);
+  assert.equal(analyzeChartOrderBlocks(bars, '15m', friday + 9 * 900_000).blocks.length, 0);
+  const lastHour = bars.map((bar, index) => ({ ...bar, time: friday / 1000 + index * 3600 })).slice(0, 7);
+  const close = Date.parse('2026-12-04T15:30:00+05:30');
+  assert.equal(analyzeChartOrderBlocks(lastHour, '1H', close - 1).candles.length, 6);
+  assert.equal(analyzeChartOrderBlocks(lastHour, '1H', close).latestMs, close);
 });

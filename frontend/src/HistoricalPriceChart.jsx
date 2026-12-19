@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CandlestickSeries, ColorType, CrosshairMode, TickMarkType, createChart } from 'lightweight-charts';
+import { CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineStyle, TickMarkType, createChart } from 'lightweight-charts';
+import { OrderBlockPanel } from './OrderBlockPanel.jsx';
+import { orderBlockOverlay } from './order-block-overlay.js';
+import { analyzeChartOrderBlocks, orderBlockSetup } from './order-blocks.js';
 
 const INTERVALS = ['1m', '5m', '15m', '1H', '1D'];
 const inIST = options => new Intl.DateTimeFormat('en-IN', { ...options, timeZone: 'Asia/Kolkata' });
@@ -13,8 +16,9 @@ const tickFormats = {
   [TickMarkType.Time]: inIST({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
 };
 const stampLabel = stamp => `${candleTime.format(stamp * 1000)} IST`;
+const up = '#37dbad', down = '#ff688e';
 
-function Candles({ candles, symbol, interval, formatPrice }) {
+function Candles({ candles, blocks, symbol, interval, formatPrice, livePrice }) {
   const container = useRef(null);
   const plot = useRef(null);
   const [hover, setHover] = useState(null);
@@ -39,15 +43,22 @@ function Candles({ candles, symbol, interval, formatPrice }) {
       },
       localization: { priceFormatter: formatPrice, timeFormatter: stampLabel },
     });
-    const up = '#37dbad', down = '#ff688e';
     const series = chart.addSeries(CandlestickSeries, {
       upColor: up, downColor: down, borderUpColor: up, borderDownColor: down,
       wickUpColor: up, wickDownColor: down, priceFormat: { type: 'price', precision: 2, minMove: .01 },
     });
+    const volume = chart.addSeries(HistogramSeries, {
+      priceScaleId: 'volume', priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false,
+    });
+    volume.priceScale().applyOptions({ scaleMargins: { top: .86, bottom: 0 } });
+    const zones = orderBlockOverlay(chart, series);
+    series.attachPrimitive(zones);
+    const quote = series.createPriceLine({ price: 0, color: '#57d9ec', lineStyle: LineStyle.Dotted,
+      lineVisible: false, axisLabelVisible: false });
     const inspect = event => setHover(typeof event.time === 'number' && event.seriesData.has(series) ? event.time : null);
     chart.subscribeCrosshairMove(inspect);
     chart.subscribeClick(inspect);
-    plot.current = { chart, series, first: null };
+    plot.current = { chart, series, volume, zones, quote, first: null, count: 0 };
     return () => {
       chart.remove();
       plot.current = null;
@@ -60,15 +71,32 @@ function Candles({ candles, symbol, interval, formatPrice }) {
     const range = instance.first !== null ? timeScale.getVisibleLogicalRange() : null;
     const prepended = candles.findIndex(bar => bar.time === instance.first);
     instance.series.setData(candles);
+    instance.volume.setData(candles.filter(bar => Number.isFinite(bar.volume)).map(bar => ({
+      time: bar.time, value: bar.volume, color: bar.close >= bar.open ? `${up}50` : `${down}50`,
+    })));
     if (range && prepended >= 0) {
-      timeScale.setVisibleLogicalRange({ from: range.from + prepended, to: range.to + prepended });
+      const atLatest = range.to >= instance.count - 1;
+      const shift = atLatest ? candles.length - instance.count : prepended;
+      timeScale.setVisibleLogicalRange({ from: range.from + shift, to: range.to + shift });
     } else {
       const last = candles.length - 1;
       const visible = Math.min(interval === '1D' ? 260 : 140, Math.max(25, Math.floor(container.current.clientWidth / 4)));
       timeScale.setVisibleLogicalRange({ from: Math.max(-.5, last - visible + 1), to: last + 3 });
     }
     instance.first = candles[0].time;
+    instance.count = candles.length;
   }, [candles, interval, formatPrice]);
+
+  useEffect(() => {
+    plot.current.zones.setBlocks(blocks);
+  }, [blocks, interval, formatPrice]);
+
+  useEffect(() => {
+    const { quote, series } = plot.current;
+    const live = Number.isFinite(livePrice);
+    quote.applyOptions({ price: livePrice ?? 0, lineVisible: live, axisLabelVisible: live });
+    series.applyOptions({ priceLineVisible: !live, lastValueVisible: !live });
+  }, [livePrice, interval, formatPrice]);
 
   return (
     <>
@@ -80,12 +108,29 @@ function Candles({ candles, symbol, interval, formatPrice }) {
           ))}
         </dl>
       </div>
-      <div className="historical-plot" ref={container} role="img" aria-label={`${symbol} ${interval} historical candlesticks`} />
+      <div className="historical-plot" ref={container} role="img" aria-label={`${symbol} ${interval} candlesticks`}
+        data-order-blocks={blocks.length} />
     </>
   );
 }
 
-function HistorySeries({ api, row, interval, formatPrice }) {
+async function fetchPage(api, params, signal) {
+  const response = await fetch(`${api}/api/chart-history?${params}`, { signal });
+  if (!response.ok) throw new Error('History request failed');
+  const page = await response.json();
+  if (page.status !== 'updated') throw new Error('Candle history unavailable');
+  return page;
+}
+
+function mergePage(previous, page, nextBefore = page.nextBefore) {
+  const byTime = new Map((previous?.candles ?? []).map(bar => [bar.time, bar]));
+  for (const bar of page.candles) byTime.set(bar.time, bar);
+  return { candles: [...byTime.values()].sort((a, b) => a.time - b.time), nextBefore };
+}
+
+const EMPTY = [];
+
+function HistorySeries({ api, row, interval, formatPrice, formatTime, book, feedStatus, showBlocks }) {
   const [request, setRequest] = useState({ before: null });
   const [history, setHistory] = useState(null);
   const [status, setStatus] = useState('loading');
@@ -98,16 +143,9 @@ function HistorySeries({ api, row, interval, formatPrice }) {
     setStatus('loading');
     async function load() {
       try {
-        const response = await fetch(`${api}/api/chart-history?${params}`, { signal: controller.signal });
-        if (!response.ok) throw new Error('History request failed');
-        const page = await response.json();
-        if (page.status !== 'updated') throw new Error('Candle history unavailable');
+        const page = await fetchPage(api, params, controller.signal);
         if (controller.signal.aborted) return;
-        setHistory(previous => {
-          const byTime = new Map((previous?.candles ?? []).map(bar => [bar.time, bar]));
-          for (const bar of page.candles) byTime.set(bar.time, bar);
-          return { candles: [...byTime.values()].sort((a, b) => a.time - b.time), nextBefore: page.nextBefore };
-        });
+        setHistory(previous => mergePage(previous, page));
         setStatus('ready');
       } catch {
         if (!controller.signal.aborted) setStatus('error');
@@ -117,12 +155,41 @@ function HistorySeries({ api, row, interval, formatPrice }) {
     return () => controller.abort();
   }, [api, securityId, exchangeSegment, interval, request]);
 
-  const candles = history?.candles ?? [];
+  const loaded = history !== null;
+  const marketClosed = feedStatus === 'closed';
+  useEffect(() => {
+    if (!loaded || marketClosed) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ segment: exchangeSegment, id: securityId, interval });
+    let timer;
+    async function refresh() {
+      try {
+        const page = await fetchPage(api, params, controller.signal);
+        if (!controller.signal.aborted) {
+          setHistory(previous => mergePage(previous, page, previous.nextBefore));
+        }
+      } catch {
+        // Keep the most recent valid candles when a polling request fails.
+      }
+      if (!controller.signal.aborted) timer = setTimeout(refresh, 30_000);
+    }
+    timer = setTimeout(refresh, 30_000);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [api, exchangeSegment, securityId, interval, loaded, marketClosed]);
+
+  const candles = history?.candles ?? EMPTY;
+  const analysis = useMemo(() => analyzeChartOrderBlocks(candles, interval), [candles, interval]);
+  const setup = showBlocks && orderBlockSetup(analysis, {
+    price: row.price, tradeMs: Date.parse(row.timestamp), feedStatus,
+    expectedStructure: analysis.expectedClose,
+  });
   const isLoading = status === 'loading';
   return (
     <>
       {candles.length > 0
-        ? <Candles candles={candles} symbol={symbol} interval={interval} formatPrice={formatPrice} />
+        ? <Candles candles={candles} blocks={showBlocks ? analysis.blocks : EMPTY} symbol={symbol}
+          interval={interval} formatPrice={formatPrice}
+          livePrice={feedStatus === 'connected' && row.priceSource !== 'dailyClose' ? row.price : undefined} />
         : <div className="historical-empty" role="status">{isLoading ? 'Loading candles…'
           : status === 'error' ? 'Candle history is temporarily unavailable.'
             : 'No candles are available for this date range.'}</div>}
@@ -133,22 +200,28 @@ function HistorySeries({ api, row, interval, formatPrice }) {
           : history?.nextBefore && <button type="button" disabled={isLoading}
             onClick={() => setRequest({ before: history.nextBefore })}>{isLoading ? 'Loading…' : 'Load older candles'}</button>}
       </div>
+      {setup && candles.length > 0 && <OrderBlockPanel setup={setup} analysis={analysis} row={row} book={book}
+        formatPrice={formatPrice} formatTime={formatTime} />}
     </>
   );
 }
 
-export default function HistoricalPriceChart({ api, row, formatPrice }) {
-  const [interval, setInterval] = useState('1D');
+export default function HistoricalPriceChart({ api, row, formatPrice, formatTime, book, feedStatus }) {
+  const [interval, setInterval] = useState('5m');
+  const [showBlocks, setShowBlocks] = useState(true);
   return (
-    <section className="historical-chart" aria-label="Price history">
+    <section className="historical-chart" aria-label="Candlestick chart">
       <div className="historical-toolbar">
-        <h2>Price history</h2>
         <div role="group" aria-label="Candle timeframe">
           {INTERVALS.map(value => <button type="button" key={value} aria-pressed={interval === value}
             onClick={() => setInterval(value)}>{value}</button>)}
         </div>
+        <button type="button" aria-pressed={showBlocks} onClick={() => setShowBlocks(visible => !visible)}>
+          Order blocks
+        </button>
       </div>
-      <HistorySeries key={interval} api={api} row={row} interval={interval} formatPrice={formatPrice} />
+      <HistorySeries key={interval} api={api} row={row} interval={interval} formatPrice={formatPrice}
+        formatTime={formatTime} book={book} feedStatus={feedStatus} showBlocks={showBlocks} />
     </section>
   );
 }

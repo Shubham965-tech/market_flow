@@ -81,18 +81,14 @@ Open http://127.0.0.1:5173. The backend listens on 127.0.0.1:3000. `python check
 
 ## Order-block chart
 
-The stock detail uses completed five-minute candles assembled from Dhan's one-minute history. The price updates from the stock WebSocket and a dashed forming candle tracks the current interval when its earlier minutes are available. A forming candle does not establish, retest, or invalidate a zone.
+The stock detail shows one interactive chart with 1m, 5m, 15m, 1H, and 1D candles. **Order blocks** overlays zones calculated from completed candles in the selected timeframe. Hover or tap for the candle's time in IST and OHLC prices. Use **Load older candles** to browse earlier pages.
 
-- After at least five baseline candles, a directionally aligned close through the most recent confirmed swing high or low can establish a zone. The full range of the last opposite candle within the preceding three candles is the zone. The move must leave a three-candle fair value gap or close away from the zone by at least the recent average five-minute range. A break through a wick alone does not qualify.
-- The first later five-minute candle that trades into the zone and closes back on the breakout side records a retest. A five-minute close through the far edge invalidates the zone. A missing five-minute interval resets the active structure, and each IST trading date starts independently.
+- After at least five baseline candles, a directionally aligned close through the most recent confirmed swing high or low can establish a zone. The full range of the last opposite candle within the preceding three candles is the zone. The move must leave a three-candle fair value gap or close away from the zone by at least the recent average candle range. A break through a wick alone does not qualify.
+- The first later candle that trades into the zone and closes back on the breakout side records a retest. A close through the far edge invalidates the zone. A missing intraday candle resets the active structure, while complete sessions can carry zones across ordinary closures.
 - The setup shows the zone edge as a reference while price is far away or inside the zone. It uses the live quote as a reference when it is on the breakout side within one zone width. Targets are the nearest verified swing levels that a completed candle has yet to close through. Risk-to-reward uses the distance to the invalidation level.
-- The chart overlays active bullish and bearish zones from their origin candles. Swing levels and zone boundaries appear as lines. The chart also shows five-minute traded volume. Persistent five-level Dhan depth can provide additional live context.
+- The chart overlays active bullish and bearish zones from their origin candles and shows traded volume where available. Persistent five-level depth can provide additional live context.
 
 The guide describes the method's concepts. The five-candle baseline, three-candle origin search and Nifty 500 breadth are Market Flow's implementation choices.
-
-## Historical price chart
-
-Open a stock's **Price history** and select 1m, 5m, 15m, 1H, or 1D. Hover or tap a candle for its timestamp in IST and its open, high, low, and close. **Load older candles** fetches earlier pages within the history Dhan makes available for that instrument and interval.
 
 ## Company info
 

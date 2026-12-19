@@ -9,12 +9,14 @@ URLS=(
     'https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv',
 )
 
-def parse_constituents(text):
+def parse_constituents(text, *, sectors=None):
     reader=csv.DictReader(io.StringIO(text.lstrip('\ufeff')))
     cols={str(c).strip().lower():c for c in reader.fieldnames or []}
     if 'symbol' not in cols or 'series' not in cols or 'isin code' not in cols:
         raise ValueError('Expected official Nifty 500 CSV with Symbol, Series and ISIN Code')
     rows={}
+    classifications = {}
+    sector_column = cols.get('sector') or cols.get('industry')
     for r in reader:
         sym=(r.get(cols['symbol']) or '').strip().upper()
         series=(r.get(cols['series']) or '').strip().upper()
@@ -22,18 +24,24 @@ def parse_constituents(text):
         if not sym or not series or not isin:raise ValueError('Invalid constituent row')
         if (sym,series) in rows:raise ValueError('Duplicate constituent')
         rows[sym,series]=isin
+        if sectors is not None and sector_column:
+            sector = (r.get(sector_column) or '').strip()
+            if sector:
+                classifications[isin] = sector
     # The index may temporarily contain extra constituents after corporate actions.
     if not 490<=len(rows)<=510:raise ValueError('Incomplete Nifty 500 constituent CSV')
     if len(set(rows.values()))!=len(rows):raise ValueError('Duplicate constituent ISIN')
+    if sectors is not None:
+        sectors.update(classifications)
     return rows
 
 def fingerprint(rows):
     return hashlib.sha256('\n'.join(f'{s},{series},{isin}' for (s,series),isin in sorted(rows.items())).encode()).hexdigest()
 
-def load_constituents(root,context):
+def load_constituents(root,context, *, sectors=None):
     override=os.getenv('NIFTY500_CSV')
     path=Path(override).expanduser() if override else Path(root)/'data_cache'/'nifty500_constituents.csv'
-    def read_local():return parse_constituents(path.read_text(encoding='utf-8-sig'))
+    def read_local():return parse_constituents(path.read_text(encoding='utf-8-sig'), sectors=sectors)
     if override:return read_local(),{'source':'local CSV','stale':False}
     if path.exists() and time.time()-path.stat().st_mtime<86400:
         try:return read_local(),{'source':'official cached CSV','stale':False}
@@ -42,7 +50,7 @@ def load_constituents(root,context):
         try:
             req=Request(url,headers={'User-Agent':'Mozilla/5.0','Accept':'text/csv,*/*'})
             with urlopen(req,timeout=8,context=context) as f:raw=f.read(1_000_000)
-            rows=parse_constituents(raw.decode('utf-8-sig'))
+            rows=parse_constituents(raw.decode('utf-8-sig'), sectors=sectors)
             path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix('.tmp');tmp.write_bytes(raw);os.replace(tmp,path)
             return rows,{'source':url,'stale':False}
         except (OSError,ValueError):continue

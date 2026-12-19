@@ -345,7 +345,10 @@ class Live:
                 self.adr_day = datetime.fromisoformat(data['stockTimestamp']).astimezone(IST).date()
                 self.adr_cache = {}
                 self.historical_closes = {}
+                sectors_by_id = {stock['id']: stock['sector'] for stock in self.constituents if stock.get('sector')}
                 for row in rows + data['otherStocks']:
+                    if row['id'] in sectors_by_id:
+                        row['sector'] = sectors_by_id[row['id']]
                     if row.get('adr20Fallback') is False and positive(row.get('adr20')):
                         self.adr_cache[row['exchangeSegment'], row['securityId']] = (row['adr20'], row['adr20Sessions'])
                     elif 'displacement' not in row:
@@ -363,7 +366,7 @@ class Live:
     def other_stocks(self, quotes, movers):
         # Keep one lightweight row per remaining constituent. Histories stay with mover cards.
         fields = {
-            'id', 'symbol', 'name', 'exchangeSegment', 'securityId', 'isin', 'url',
+            'id', 'symbol', 'name', 'sector', 'exchangeSegment', 'securityId', 'isin', 'url',
             'price', 'pct', 'open', 'high', 'low', 'previousClose', 'previousCloseSource', 'change', 'timestamp',
             'tradeTime', 'priceSource', 'volume', 'volumeText', 'value', 'valueText',
             'momentum', 'momentumSeconds', 'history',
@@ -625,7 +628,8 @@ class Live:
         while not self.stop.is_set():
             try:
                 self.stage='Loading Nifty 500 constituents'
-                members,info=load_constituents(ROOT,tls());self.member_count=len(members);self.membership_info=info
+                sectors = {}
+                members,info=load_constituents(ROOT,tls(),sectors=sectors);self.member_count=len(members);self.membership_info=info
                 self.stage='Matching Nifty 500 instruments'
                 master = load_master()
                 eligible, unmatched = restrict_master(master, members)
@@ -635,13 +639,15 @@ class Live:
                     eligible, unmatched = restrict_master(master, members)
                 listings = {(row['symbol'].strip().upper(), row['series']): row
                             for (segment, _), row in eligible.items() if segment == 'NSE_EQ'}
-                directory = [
-                    listings.get((symbol, series)) or {
+                directory = []
+                for (symbol, series), isin in sorted(members.items()):
+                    listing = listings.get((symbol, series)) or {
                         'id': f'NSE:{symbol}:{series}', 'symbol': symbol, 'series': series, 'isin': isin,
                         'url': 'https://www.nseindia.com/get-quotes/equity?symbol=' + quote(symbol, safe=''),
                     }
-                    for (symbol, series), isin in sorted(members.items())
-                ]
+                    if sector := sectors.get(isin):
+                        listing['sector'] = sector
+                    directory.append(listing)
                 with self.lock:
                     self.master = eligible
                     self.unmatched_symbols = unmatched

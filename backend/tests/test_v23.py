@@ -8,8 +8,12 @@ from dhan_live import Live, read_master
 from last_session import write_snapshot
 
 class Nifty500Tests(unittest.TestCase):
-    def members(self):
-        return parse_constituents('Company Name,Industry,Symbol,Series,ISIN Code\n'+'\n'.join(f'Test {i},Test,S{i},EQ,INE{i:09d}' for i in range(500)))
+    def members(self, *, sectors=None):
+        return parse_constituents(
+            'Company Name,Industry,Symbol,Series,ISIN Code\n'
+            + '\n'.join(f'Test {i},Test,S{i},EQ,INE{i:09d}' for i in range(500)),
+            sectors=sectors,
+        )
     def row(self,seg,sid,sym,series='EQ',isin=None):
         return dict(id=f'{seg}:{sid}',exchangeSegment=seg,securityId=sid,symbol=sym,equity=seg!='IDX_I',series=series,isin=isin)
     def test_membership_parser(self):
@@ -53,7 +57,7 @@ class Nifty500Tests(unittest.TestCase):
         key = ('NSE_EQ', 1)
         live = Live()
         live.token, live.client = 'fixture-token', 'fixture-client'
-        with patch('dhan_live.load_constituents', return_value=(members, {})), \
+        with patch('dhan_live.load_constituents', side_effect=lambda root, context, *, sectors: (self.members(sectors=sectors), {})), \
              patch('dhan_live.load_master', return_value={key: self.row(*key, 'S0')}), \
              patch('dhan_live.enrich_isins'), patch('dhan_live.threading.Thread'), \
              patch.object(live, 'restore_cache'):
@@ -68,7 +72,9 @@ class Nifty500Tests(unittest.TestCase):
         stocks = {row['symbol']: row for row in response.json()['stocks']}
         self.assertEqual(set(stocks), {symbol for symbol, _ in members})
         self.assertEqual(stocks['S0']['securityId'], 1)
+        self.assertEqual(stocks['S0']['sector'], 'Test')
         self.assertNotIn('securityId', stocks['S1'])
+        self.assertEqual(stocks['S1']['sector'], 'Test')
         self.assertEqual(live.quotes, {})
 
     def test_no_unlisted_ingest_or_rank(self):
@@ -85,6 +91,7 @@ class Nifty500Tests(unittest.TestCase):
         for index in range(500):
             key = ('NSE_EQ', index + 1)
             stock = self.row(*key, f'S{index}')
+            stock['sector'] = 'Automobile and Auto Components'
             live.master[key] = stock
             live.constituents.append(stock)
             if index < 499:
@@ -98,6 +105,7 @@ class Nifty500Tests(unittest.TestCase):
         self.assertEqual(data['breadth'], dict(Advances=200, Declines=200, Unchange=99, Total=499))
         extra = {stock['symbol']: stock for stock in data['otherStocks']}
         self.assertEqual(extra['S480']['pct'], 0)
+        self.assertEqual(extra['S480']['sector'], 'Automobile and Auto Components')
         self.assertNotIn('history', extra['S480'])
         self.assertNotIn('pct', extra['S499'])
 
@@ -106,6 +114,7 @@ class Nifty500Tests(unittest.TestCase):
             live.persist()
             live.restore_cache()
             self.assertEqual(live.cached_rows['NSE_EQ', 481]['price'], 100)
+            self.assertEqual(live.cached_rows['NSE_EQ', 481]['sector'], 'Automobile and Auto Components')
             self.assertNotIn(('NSE_EQ', 500), live.cached_rows)
             self.assertEqual(live.cached['data']['otherStocks'], data['otherStocks'])
 

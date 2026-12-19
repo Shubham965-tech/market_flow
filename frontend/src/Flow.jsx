@@ -60,6 +60,7 @@ function FlowTooltip({ entry, id, position, formatPrice, formatPercent }) {
         <span className={side}>{formatPercent(row.pct)}</span>
       </div>
       <dl>
+        {row.sector && <><dt>Sector</dt><dd>{row.sector}</dd></>}
         {Number.isFinite(row.displacement) && <>
           <dt>Displacement</dt><dd>{formatDisplacement(row.displacement)}</dd>
         </>}

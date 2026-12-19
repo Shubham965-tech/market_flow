@@ -81,6 +81,8 @@ Open http://127.0.0.1:5173. The backend listens on 127.0.0.1:3000. `python check
 
 ## Intraday ranking
 
+The percentage on each stock card is `(last traded price - previous close) / previous close × 100`. Closed-market snapshots can use the prior trading session's daily candle to verify the previous close.
+
 The dashboard ranks stocks by dividing the percentage move from the session open by the mean daily range percentage, calculated as `(high - low) / close × 100` for up to 20 completed sessions before the quote date. The historical baseline requires at least 15 valid sessions. The tooltip labels the 2% fallback while the historical baseline is unavailable.
 
 Scores are rounded to two decimals before ranking. Stocks above the open are ranked from highest to lowest, and stocks at or below the open are ranked from lowest to highest. Ties use symbol order. The dashboard displays 18 cards per side and highlights the top three. Historical bars refresh in the background through the shared history rate limiter, while incoming quotes update the numerator.

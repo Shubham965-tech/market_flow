@@ -2,6 +2,7 @@ import struct, unittest
 from datetime import datetime
 from unittest.mock import patch
 from dhan_live import Live, quote_frames, parse_quote, intraday_quote_close
+from last_session import percent_change, quote_change
 from market import IST
 
 class CloseTests(unittest.TestCase):
@@ -29,3 +30,21 @@ class CloseTests(unittest.TestCase):
         packets=list(quote_frames(self.quote()+prev));self.assertEqual([p[0] for p in packets],[4,6])
     def test_invalid_frame(self):
         with self.assertRaises(ValueError):list(quote_frames(self.quote()[:-1]))
+
+    def test_percentage_uses_the_previous_close_as_the_denominator(self):
+        self.assertEqual(percent_change(110, 100), 10)
+        self.assertEqual(percent_change(90, 100), -10)
+        self.assertEqual(percent_change(100, 100), 0)
+        self.assertIsNone(percent_change(100, 0))
+
+    def test_closed_snapshot_uses_the_verified_previous_session_close(self):
+        quote = dict(price=146.57000732421875, previousClose=146.57, previousCloseSource='restNetChange')
+        self.assertIsNone(quote_change(quote, None, market_open=False)['pct'])
+        result = quote_change(quote, 147.68, market_open=False)
+        self.assertEqual(result['previousClose'], 147.68)
+        self.assertEqual(round(result['pct'], 2), -.75)
+
+    def test_current_session_official_close_takes_precedence(self):
+        quote = dict(price=105, previousClose=101, previousCloseSource='code6')
+        self.assertEqual(quote_change(quote, 100, market_open=False)['previousClose'], 101)
+        self.assertEqual(quote_change(quote, 100, market_open=False, stale_code6=True)['previousClose'], 100)

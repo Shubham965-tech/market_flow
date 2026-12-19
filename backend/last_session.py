@@ -4,6 +4,7 @@ from pathlib import Path
 from datetime import datetime, timedelta, time
 from market import IST
 from session import session_open
+from displacement import positive
 
 def last_session_day(now=None):
     now=(now or datetime.now(IST)).astimezone(IST)
@@ -51,6 +52,30 @@ def snapshot_quote(raw,day,now):
         v=number(rawval)
         if v is not None and v>=0:q[name]=v
     return q
+
+def percent_change(ltp, previous_close):
+    if not positive(ltp) or not positive(previous_close):
+        return None
+    return (ltp - previous_close) / previous_close * 100
+
+
+def quote_change(quote, historical_close, *, market_open, stale_code6=False):
+    price = quote.get('price')
+    close = quote.get('previousClose')
+    source = quote.get('previousCloseSource')
+    # End-of-day REST snapshots can already measure net change from the new close.
+    reset_rest_close = (not market_open and source == 'restNetChange' and positive(close)
+                        and positive(price) and math.isclose(price, close, rel_tol=1e-7))
+    if stale_code6 or reset_rest_close:
+        close = None
+    if positive(historical_close) and (not positive(close) or (
+        not market_open and source not in ('code6', 'dailyClose', 'historicalClose')
+    )):
+        close, source = historical_close, 'historicalClose'
+    pct = percent_change(price, close)
+    if pct is None:
+        return dict(previousClose=None, previousCloseSource=None, pct=None, change=None)
+    return dict(previousClose=close, previousCloseSource=source, pct=round(pct, 6), change=price - close)
 
 def prefer_cache(data,cache):
     if not cache:return False

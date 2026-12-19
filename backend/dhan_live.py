@@ -13,12 +13,12 @@ from market import IST, SECTORS, BENCHMARKS, amount_text
 from analytics import MIN_TURNOVER, calculate
 from history import epoch, thin
 from session import session_open
-from last_session import read_snapshot,write_snapshot,prefer_cache,last_session_day,snapshot_quote
+from last_session import read_snapshot,write_snapshot,prefer_cache,last_session_day,snapshot_quote,percent_change,quote_change
 from identity import unique_rows, valid_isin
 from universe import load_constituents, restrict_master, fingerprint
 from dhan_credentials import Credentials, DEFAULT_TOKEN_URL, ProfnittTokens
 from chart_history import INTRADAY_INTERVALS, chart_bars, history_window
-from displacement import daily_range, displacement_fields, displacement_leaders, positive
+from displacement import daily_reference, displacement_fields, displacement_leaders, positive
 
 ROOT=Path(__file__).resolve().parent
 MASTER='https://images.dhan.co/api-data/api-scrip-master.csv'
@@ -279,6 +279,7 @@ class Live:
         self.chart_history_cache = {}
         self.adr_day = None
         self.adr_cache = {}
+        self.historical_closes = {}
         self.company_info_lock = threading.Lock()
         self.company_info_cache = {}
         self.company_info_pending = {}
@@ -342,11 +343,15 @@ class Live:
                 data['advances']=[r for r in rows if r['pct']>0];data['declines']=[r for r in rows if r['pct']<0]
                 data['otherStocks'] = self.other_stocks(data.get('otherStocks', []), {row['id'] for row in rows})
                 self.adr_day = datetime.fromisoformat(data['stockTimestamp']).astimezone(IST).date()
+                self.adr_cache = {}
+                self.historical_closes = {}
                 for row in rows + data['otherStocks']:
                     if row.get('adr20Fallback') is False and positive(row.get('adr20')):
                         self.adr_cache[row['exchangeSegment'], row['securityId']] = (row['adr20'], row['adr20Sessions'])
                     elif 'displacement' not in row:
                         row.update(displacement_fields(row.get('price'), row.get('open')))
+                    if row.get('previousCloseSource') == 'historicalClose' and positive(row.get('previousClose')):
+                        self.historical_closes[row['exchangeSegment'], row['securityId']] = row['previousClose']
                 if not data.get('uniqueBreadth'):data['legacyBreadth']=True
             self.index_cache()
     def index_cache(self):
@@ -359,7 +364,7 @@ class Live:
         # Keep one lightweight row per remaining constituent. Histories stay with mover cards.
         fields = {
             'id', 'symbol', 'name', 'exchangeSegment', 'securityId', 'isin', 'url',
-            'price', 'pct', 'open', 'high', 'low', 'previousClose', 'change', 'timestamp',
+            'price', 'pct', 'open', 'high', 'low', 'previousClose', 'previousCloseSource', 'change', 'timestamp',
             'tradeTime', 'priceSource', 'volume', 'volumeText', 'value', 'valueText',
             'momentum', 'momentumSeconds', 'history',
             'fromOpen', 'adr20', 'adr20Sessions', 'adr20Fallback', 'displacement',
@@ -839,7 +844,11 @@ class Live:
                 histories[key] = previous if previous and previous[-1] is history[-1] else list(history)
             master=self.master;day=self.day
             adr = self.adr_cache.copy() if self.adr_day == day else {}
-        if session_open():
+            historical_closes = self.historical_closes.copy() if self.adr_day == day else {}
+            close_days = self.prev_close_days.copy()
+        market_open = session_open()
+        quote_session_open = market_open and day == datetime.now(IST).date()
+        if market_open:
             quotes = {key: q for key, q in quotes.items() if q.get('priceSource') != 'dailyClose'}
         if not quotes:return
         rows=[];without_close=[];latest=max((q.get('tradeTime',0) for q in quotes.values()),default=0)
@@ -847,14 +856,15 @@ class Live:
         timestamp=datetime.fromtimestamp(latest,IST).isoformat()
         counts=dict(Advances=0,Declines=0,Unchange=0,Total=0)
         for key,q in quotes.items():
-            p=q.get('price');prev=q.get('previousClose');t=q.get('tradeTime')
+            p=q.get('price');t=q.get('tradeTime')
             if not p or not t:continue
             if key[0]=='IDX_I' or key not in master:continue
             vol=q.get('volume');atp=q.get('atp');value=vol*atp if vol is not None and atp and atp>0 else None
             r={**master[key],**q,'value':value,'valueText':amount_text(value),'volumeText':amount_text(vol),'timestamp':datetime.fromtimestamp(t,IST).isoformat()}
             r.update(displacement_fields(p, q.get('open'), adr.get(key, (None, 0))))
-            if positive(prev):
-                r.update(pct=round((p/prev-1)*100,6), change=p-prev)
+            r.update(quote_change(q, historical_closes.get(key), market_open=quote_session_open,
+                                  stale_code6=q.get('previousCloseSource') == 'code6' and close_days.get(key, day) != day))
+            if r['pct'] is not None:
                 rows.append(r)
             else:
                 without_close.append(r)
@@ -895,13 +905,15 @@ class Live:
         for k,m in master.items():
             if k[0]!='IDX_I':continue
             q=quotes.get(k,{});p=q.get('price');prev=q.get('previousClose')
-            index_rows[m['symbol']]=dict(index=m['symbol'],last=p,pct=round((p/prev-1)*100,4) if p and prev and prev>0 else None)
+            pct = percent_change(p, prev)
+            index_rows[m['symbol']]=dict(index=m['symbol'],last=p,pct=round(pct,4) if pct is not None else None)
         sectors=[dict(name=name,icon=icon,**index_rows.get(index,dict(index=index,last=None,pct=None))) for name,index,icon in SECTORS]
         benchmarks=[index_rows.get(n,dict(index=n,last=None,pct=None)) for n in BENCHMARKS]
-        stock_latest=max((r['tradeTime'] for r in rows),default=0)
-        daily_close_count = sum(row.get('priceSource') == 'dailyClose' for row in rows)
+        equities = rows + without_close
+        stock_latest=max((r['tradeTime'] for r in equities),default=0)
+        daily_close_count = sum(row.get('priceSource') == 'dailyClose' for row in equities)
         movers = {r['id'] for r in a + d if r['id'] in keep}
-        new_data=dict(universe='NIFTY 500' if self.universe_id is not None else None,constituentCount=self.member_count or None,timestamp=timestamp,stockTimestamp=datetime.fromtimestamp(stock_latest,IST).isoformat() if stock_latest else None,breadth=counts,dailyCloseCount=daily_close_count,uniqueBreadth=True,breadthCoverage=1,advances=[r for r in a if r['id'] in movers],declines=[r for r in d if r['id'] in movers],otherStocks=self.other_stocks(rows + without_close, movers),sectors=sectors,benchmarks=benchmarks)
+        new_data=dict(universe='NIFTY 500' if self.universe_id is not None else None,constituentCount=self.member_count or None,timestamp=timestamp,stockTimestamp=datetime.fromtimestamp(stock_latest,IST).isoformat() if stock_latest else None,breadth=counts,dailyCloseCount=daily_close_count,uniqueBreadth=True,breadthCoverage=1,advances=[r for r in a if r['id'] in movers],declines=[r for r in d if r['id'] in movers],otherStocks=self.other_stocks(equities, movers),sectors=sectors,benchmarks=benchmarks)
         with self.lock:
             if self.day != day:
                 return
@@ -1263,9 +1275,12 @@ class Live:
             if self.adr_day != day:
                 self.adr_day = day
                 self.adr_cache = {}
-            keys = [key for key in self.master if key[0] == 'NSE_EQ' and key not in self.adr_cache]
+                self.historical_closes = {}
+            keys = [key for key in self.master if key[0] == 'NSE_EQ'
+                    and (key not in self.adr_cache or key not in self.historical_closes)]
 
         failures = 0
+        prior_session = last_session_day(datetime.combine(day, clock_time.min, IST) - timedelta(seconds=1))
         for segment, sid in keys:
             with self.lock:
                 if self.stop.is_set() or day != self.day:
@@ -1275,7 +1290,7 @@ class Live:
                     securityId=str(sid), exchangeSegment=segment, instrument='EQUITY', expiryCode=0, oi=False,
                     fromDate=str(day - timedelta(days=90)), toDate=str(day),
                 ))
-                baseline = daily_range(candles, day)
+                baseline, prior_close = daily_reference(candles, day, prior_session)
             except (KeyError, TypeError, ValueError, OSError, HTTPReadError, OverflowError):
                 failures += 1
                 if failures == 3:
@@ -1286,7 +1301,8 @@ class Live:
                 if day != self.day:
                     return
                 self.adr_cache[segment, sid] = baseline
-                self.mark_quote_changed()
+                self.historical_closes[segment, sid] = prior_close
+                self.mark_quote_changed((segment, sid))
 
     def history_request(self, endpoint, payload):
         def request(credentials):
@@ -1332,8 +1348,13 @@ class Live:
                 cached=self.cached_rows.get(key)
                 if cached and (not q or not q.get('tradeTime') or cached.get('tradeTime',0)>q['tradeTime']):return cached
             if not q or not m or not q.get('price') or not q.get('tradeTime'):return None
-            p=q['price'];prev=q.get('previousClose');vol=q.get('volume');atp=q.get('atp');value=vol*atp if vol is not None and atp and atp>0 else None
-            row = {**m,**q,'pct':(p/prev-1)*100 if prev and prev>0 else None,'change':p-prev if prev and prev>0 else None,'value':value,'valueText':amount_text(value),'volumeText':amount_text(vol),'timestamp':datetime.fromtimestamp(q['tradeTime'],IST).isoformat(),'history':thin(list(self.hist[key]),120)}
+            vol=q.get('volume');atp=q.get('atp');value=vol*atp if vol is not None and atp and atp>0 else None
+            close = self.historical_closes.get(key) if self.adr_day == self.day else None
+            quote_session_open = session_open() and self.day == datetime.now(IST).date()
+            change = quote_change(q, close, market_open=quote_session_open, stale_code6=(
+                q.get('previousCloseSource') == 'code6' and self.prev_close_days.get(key, self.day) != self.day
+            ))
+            row = {**m,**q,**change,'value':value,'valueText':amount_text(value),'volumeText':amount_text(vol),'timestamp':datetime.fromtimestamp(q['tradeTime'],IST).isoformat(),'history':thin(list(self.hist[key]),120)}
             candle = self.forming_candles.get(key)
             if candle and candle[0] == int(time.time()) // 60 and self.connections:
                 minute, opened, high, low, close = candle

@@ -12,17 +12,22 @@ def positive(value):
     return type(value) in (float, int) and isfinite(value) and value > 0
 
 
-def daily_range(payload, session):
+def daily_reference(payload, session, prior_session):
     ranges = {}
+    previous_close = None
     for stamp, high, low, close in zip(*(payload[key] for key in ('timestamp', 'high', 'low', 'close'))):
-        if not all(positive(value) for value in (stamp, high, low, close)) or high < low:
+        if not positive(stamp) or not positive(close):
             continue
         day = datetime.fromtimestamp(stamp, IST).date()
-        if day < session:
+        if day >= session:
+            continue
+        if day == prior_session:
+            previous_close = close
+        if positive(high) and positive(low) and high >= low:
             ranges[day] = (high - low) / close * 100
     recent = sorted(ranges)[-20:]
     adr = fmean(ranges[day] for day in recent) if len(recent) >= 15 else None
-    return adr, len(recent)
+    return (adr, len(recent)), previous_close
 
 
 def displacement_fields(price, opened, baseline=(None, 0)):

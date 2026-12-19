@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FLOW_HEIGHT, FLOW_WIDTH, flowCurveY, flowRankLabel, layoutFlow, nearestFlowCurve } from './flow-layout.js';
 
 const ranking = { pct: 'Change %', value: 'Traded value', volume: 'Volume' };
@@ -48,7 +48,16 @@ const FlowLines = React.memo(function FlowLines({ curves, reduced }) {
     return curve.row.id === next.row.id && curve.path === next.path && curve.side === next.side && curve.rank === next.rank;
   }));
 
-export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, onHighlight, onSelect, formatPrice, formatPercent }) {
+function revealCurve(viewport, svg, y) {
+  const plot = svg.getBoundingClientRect();
+  const area = viewport.getBoundingClientRect();
+  const endpoint = plot.top + y / FLOW_HEIGHT * plot.height;
+  if (endpoint < area.top || endpoint > area.bottom) {
+    viewport.scrollTop += endpoint - area.top - area.height / 2;
+  }
+}
+
+export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, gridHoverId, onHighlight, onSelect, formatPrice, formatPercent }) {
   const container = useRef(null);
   const viewport = useRef(null);
   const svg = useRef(null);
@@ -59,7 +68,15 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
   const [zoomed, setZoomed] = useState(false);
   const { curves, zoomHeight } = useMemo(() => layoutFlow(groups, geometryCache.current), [groups]);
   const active = activeId == null ? null : curves.find(curve => curve.row.id === activeId);
+  const fromGrid = gridHoverId == null ? null : curves.find(curve => curve.row.id === gridHoverId);
+  const highlighted = fromGrid ?? active;
+  const showTooltip = active && !fromGrid;
+  const gridCurveY = fromGrid?.y;
   const pending = groups.pending.length;
+
+  useLayoutEffect(() => {
+    if (zoomed && gridCurveY != null) revealCurve(viewport.current, svg.current, gridCurveY);
+  }, [zoomed, gridCurveY]);
 
   const highlight = (entry, clientX, clientY) => {
     if (entry?.row.id === activeId || (!entry && activeId == null)) return;
@@ -86,14 +103,9 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
   const inspect = index => {
     const entry = curves[index];
     if (!entry) return;
-    const plot = svg.current.getBoundingClientRect();
-    const area = viewport.current.getBoundingClientRect();
     const labelX = 382;
     const labelY = flowCurveY(entry, labelX);
-    const y = plot.top + labelY / FLOW_HEIGHT * plot.height;
-    if (y < area.top || y > area.bottom) {
-      viewport.current.scrollTop += y - area.top - area.height / 2;
-    }
+    revealCurve(viewport.current, svg.current, labelY);
     const bounds = svg.current.getBoundingClientRect();
     highlight(entry, bounds.left + bounds.width * labelX / FLOW_WIDTH, bounds.top + labelY / FLOW_HEIGHT * bounds.height);
   };
@@ -115,7 +127,7 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
   };
 
   return (
-    <div className="flow" ref={container} data-flow-active={Boolean(active) || undefined}>
+    <div className="flow" ref={container} data-flow-active={Boolean(highlighted) || undefined}>
       <div className="flow-controls">
         <div className="flow-counts">
           <span className="up"><i /> Bullish <b>{groups.up.length}</b></span>
@@ -134,7 +146,7 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
           style={zoomed ? { height: `max(100%, ${zoomHeight}px)` } : undefined}
           role="group" tabIndex={curves.length ? 0 : undefined}
           aria-label={`Nifty 500 network, ${curves.length} stock curves. Use arrow keys to inspect and Enter to open a stock.`}
-          aria-describedby={active ? tooltipId : undefined}
+          aria-describedby={showTooltip ? tooltipId : undefined}
           onPointerMove={event => {
             if (event.pointerType === 'touch') return;
             highlight(pointedCurve(event), event.clientX, event.clientY);
@@ -162,15 +174,15 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
           <path d="M98 24 V576 M196 24 V576 M294 24 V576 M6 300 H390" stroke="#85718d" strokeWidth=".7"
             vectorEffect="non-scaling-stroke" fill="none" strokeDasharray="2 3" opacity=".55" />
           <FlowLines curves={curves} reduced={reduced} />
-          {active && <g className={`flow-highlight ${active.side}`} aria-hidden="true">
-            <path d={active.path} className="flow-halo" />
-            <path d={active.path} className="flow-highlight-line" />
-            <line x1="386" x2="390" y1={active.y} y2={active.y} stroke="currentColor"
+          {highlighted && <g className={`flow-highlight ${highlighted.side}`} aria-hidden="true">
+            <path d={highlighted.path} className="flow-halo" />
+            <path d={highlighted.path} className="flow-highlight-line" />
+            <line x1="386" x2="390" y1={highlighted.y} y2={highlighted.y} stroke="currentColor"
               strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           </g>}
         </svg>
       </div>
-      {active && <FlowTooltip entry={active} sort={sort} id={tooltipId} position={position}
+      {showTooltip && <FlowTooltip entry={active} sort={sort} id={tooltipId} position={position}
         formatPrice={formatPrice} formatPercent={formatPercent} />}
     </div>
   );

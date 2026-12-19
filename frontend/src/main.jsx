@@ -130,12 +130,16 @@ function StatusDot({ status }) {
   return <div className={`connection dot-only ${cls}`} title={label} aria-label={label}><i /></div>;
 }
 
-const Card = React.memo(function Card({ row, i, side, onClick, highlighted }) {
+const Card = React.memo(function Card({ row, i, side, onClick, onHover, highlighted }) {
   const quoteTime = row?.timestamp && (row.priceSource === 'dailyClose'
     ? `Daily close ${date(row.timestamp)}`
     : `Last trade ${time(row.timestamp)} IST`);
   return (
-    <div className="stock-wrap">
+    <div className="stock-wrap" onPointerEnter={event => {
+      if (row && event.pointerType !== 'touch') onHover(row.id, true);
+    }} onPointerLeave={event => {
+      if (row && event.pointerType !== 'touch') onHover(row.id, false);
+    }}>
       <button
         type="button"
         className={`stock ${side}`}
@@ -153,10 +157,11 @@ const Card = React.memo(function Card({ row, i, side, onClick, highlighted }) {
   );
 });
 
-const Group = React.memo(function Group({ side, rows, onClick, sort, activeFlowId }) {
+const Group = React.memo(function Group({ side, rows, onClick, onHover, sort, activeFlowId }) {
   return (
     <section className={`group ${side}`} aria-label={`${side==='up'?'Bullish':'Bearish'} stocks ranked by ${{pct:'percentage change',value:'traded value',volume:'volume'}[sort]}`}>
-      <div className="stock-grid">{Array.from({ length: 18 }, (_, i) => <Card key={rows[i]?.id || i} row={rows[i]} i={i} side={side} onClick={onClick} highlighted={rows[i]?.id === activeFlowId} />)}</div>
+      <div className="stock-grid">{Array.from({ length: 18 }, (_, i) => <Card key={rows[i]?.id || i} row={rows[i]} i={i}
+        side={side} onClick={onClick} onHover={onHover} highlighted={rows[i]?.id === activeFlowId} />)}</div>
     </section>
   );
 });
@@ -254,6 +259,10 @@ function App() {
   const [selected, setSelected] = useState(null);
   const [reduced, setReduced] = useState(false);
   const [activeFlowId, setActiveFlowId] = useState(null);
+  const [hoveredCardId, setHoveredCardId] = useState(null);
+  const onCardHover = useCallback((id, hovered) => {
+    setHoveredCardId(current => hovered ? id : current === id ? null : current);
+  }, []);
   const openFromFlow = useCallback(row => {
     setActiveFlowId(null);
     setSelected(row);
@@ -303,7 +312,15 @@ function App() {
   ])), [groups]);
   const { up, down } = top;
 
-  const flowActive = activeFlowId != null && (up.some(row => row.id === activeFlowId) || down.some(row => row.id === activeFlowId));
+  const inGrid = id => id != null && (up.some(row => row.id === id) || down.some(row => row.id === id));
+  const gridHoverId = !selected && inGrid(hoveredCardId) ? hoveredCardId : null;
+  useEffect(() => {
+    if (hoveredCardId != null && gridHoverId == null) {
+      setHoveredCardId(current => current === hoveredCardId ? null : current);
+    }
+  }, [hoveredCardId, gridHoverId]);
+  const highlightedId = gridHoverId ?? activeFlowId;
+  const flowActive = inGrid(highlightedId);
   const total = breadth.Total || 0;
 
   return (
@@ -355,13 +372,13 @@ function App() {
           {response?.indicesError && <small className="sector-note">Sector data delayed</small>}
         </aside>
 
-        <Flow groups={groups} sort={sort} reduced={reduced} activeId={activeFlowId}
+        <Flow groups={groups} sort={sort} reduced={reduced} activeId={activeFlowId} gridHoverId={gridHoverId}
           onHighlight={setActiveFlowId} onSelect={openFromFlow} formatPrice={money} formatPercent={percent} />
 
         <div className="groups" data-flow-active={flowActive || undefined}>
-          <Group side="up" rows={up} onClick={setSelected} sort={sort} activeFlowId={activeFlowId} />
+          <Group side="up" rows={up} onClick={setSelected} onHover={onCardHover} sort={sort} activeFlowId={highlightedId} />
           <div className="midline"><i /><span>MARKET PULSE</span><i /></div>
-          <Group side="down" rows={down} onClick={setSelected} sort={sort} activeFlowId={activeFlowId} />
+          <Group side="down" rows={down} onClick={setSelected} onHover={onCardHover} sort={sort} activeFlowId={highlightedId} />
         </div>
 
         <AnalyticsSidebar rows={allRows} breadth={breadth} sectors={data?.sectors} benchmarks={data?.benchmarks} timestamp={data?.stockTimestamp || data?.timestamp} onSelect={setSelected} Chart={Chart} />

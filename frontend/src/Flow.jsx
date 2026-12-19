@@ -7,9 +7,11 @@ function FlowTooltip({ entry, sort, id, position, formatPrice, formatPercent }) 
   const { row, side, rank } = entry;
   const fromOpen = row.open > 0 && Number.isFinite(row.price) ? (row.price / row.open - 1) * 100 : null;
   const momentumMinutes = Math.round(row.momentumSeconds / 60);
+  const anchor = position
+    ? { '--tip-left': `${position.x}px`, '--tip-top': `${position.y}px` }
+    : { '--tip-left': '100%', '--tip-top': `calc(${entry.y / FLOW_HEIGHT * 100}% + 10px)` };
   return (
-    <div className="flow-tooltip" role="tooltip" id={id}
-      style={{ '--tip-left': `${position.x}px`, '--tip-top': `${position.y}px` }}>
+    <div className="flow-tooltip" role="tooltip" id={id} style={anchor}>
       <div className="flow-tooltip-title">
         <strong>{row.symbol}</strong>
         <span className={side}>{flowRankLabel(entry)}</span>
@@ -49,7 +51,7 @@ const FlowLines = React.memo(function FlowLines({ curves, reduced }) {
   }));
 
 export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, gridHoverId, onHighlight, onSelect, formatPrice, formatPercent }) {
-  const container = useRef(null);
+  const viewport = useRef(null);
   const svg = useRef(null);
   const lastInspected = useRef(null);
   const geometryCache = useRef(new Map());
@@ -59,14 +61,13 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
   const active = activeId == null ? null : curves.find(curve => curve.row.id === activeId);
   const fromGrid = gridHoverId == null ? null : curves.find(curve => curve.row.id === gridHoverId);
   const highlighted = fromGrid ?? active;
-  const showTooltip = active && !fromGrid;
   const pending = groups.pending.length;
 
   const highlight = (entry, clientX, clientY) => {
     if (entry?.row.id === activeId || (!entry && activeId == null)) return;
     if (entry) {
       lastInspected.current = entry.row.id;
-      const bounds = container.current.getBoundingClientRect();
+      const bounds = viewport.current.getBoundingClientRect();
       const y = clientY - bounds.top;
       setPosition({
         x: clientX - bounds.left + 12,
@@ -110,17 +111,17 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
   };
 
   return (
-    <div className="flow" ref={container} data-flow-active={Boolean(highlighted) || undefined}>
+    <div className="flow" data-flow-active={Boolean(highlighted) || undefined}>
       <div className="flow-counts">
         <span className="up"><i /> Bullish <b>{groups.up.length}</b></span>
         <span className="down"><i /> Bearish <b>{groups.down.length}</b></span>
         {pending > 0 && <span><i /> Awaiting quote <b>{pending}</b></span>}
       </div>
-      <div className="flow-viewport">
+      <div className="flow-viewport" ref={viewport}>
         <svg ref={svg} className="flow-svg" viewBox={`0 0 ${FLOW_WIDTH} ${FLOW_HEIGHT}`} preserveAspectRatio="none"
           role="group" tabIndex={curves.length ? 0 : undefined}
           aria-label={`Nifty 500 network, ${curves.length} stock curves. Use arrow keys to inspect and Enter to open a stock.`}
-          aria-describedby={showTooltip ? tooltipId : undefined}
+          aria-describedby={highlighted ? tooltipId : undefined}
           onPointerMove={event => {
             if (event.pointerType === 'touch') return;
             highlight(pointedCurve(event), event.clientX, event.clientY);
@@ -155,9 +156,9 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
               strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           </g>}
         </svg>
+        {highlighted && <FlowTooltip entry={highlighted} sort={sort} id={tooltipId} position={fromGrid ? null : position}
+          formatPrice={formatPrice} formatPercent={formatPercent} />}
       </div>
-      {showTooltip && <FlowTooltip entry={active} sort={sort} id={tooltipId} position={position}
-        formatPrice={formatPrice} formatPercent={formatPercent} />}
     </div>
   );
 });

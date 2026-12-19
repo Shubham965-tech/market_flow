@@ -239,7 +239,7 @@
 .flow-counts .down{--flow-dot:#a381e1}
 .flow-counts i{display:inline-block;width:5px;height:5px;margin-right:3px;border-radius:50%;background:var(--flow-dot);vertical-align:1px}
 .flow-counts b{color:#f0e8f5}
-.flow-viewport{flex:1;min-height:0;overflow:hidden;border:1px solid #28232d;border-radius:7px}
+.flow-viewport{position:relative;flex:1;min-height:0;overflow:hidden;border:1px solid #28232d;border-radius:7px}
 .flow-viewport .flow-svg{display:block;cursor:crosshair;overflow:hidden}
 .flow-viewport .flow-svg:focus-visible{outline:1px solid #f3a1db;outline-offset:-2px}
 .flow-svg .up{--flow-color:#e34b97;--flow-highlight:#ff9bd2}

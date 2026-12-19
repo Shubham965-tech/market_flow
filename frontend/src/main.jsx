@@ -9,7 +9,7 @@ import { CompanyInfo } from './CompanyInfo.jsx';
 import { StockDirectory } from './StockDirectory.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
 import { Flow } from './Flow.jsx';
-import { formatDisplacement, rankFlowStocks } from './flow-layout.js';
+import { rankFlowStocks } from './flow-layout.js';
 import logoUrl from './assets/profnitt-logo.webp';
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
@@ -150,7 +150,7 @@ const Card = React.memo(function Card({ row, i, side, onClick, onHover, highligh
         title={row ? `${row.symbol} · ₹${money(row.price)}${quoteTime ? ` · ${quoteTime}` : ''}` : 'Awaiting market data'}
       >
         <div className="stock-top"><strong>{row?.symbol || '—'}</strong><span>{String(i + 1).padStart(2, '0')}</span></div>
-        <div className="stock-mid"><b>{formatDisplacement(row?.displacement)}</b><Chart row={row} /></div>
+        <div className="stock-mid"><b>{percent(row?.pct)}</b><Chart row={row} /></div>
         <div className="stock-bottom"><span>{row ? `₹${money(row.price)}` : '—'}</span></div>
       </button>
       {row?.url && <a className="stock-external" href={row.url} target="_blank" rel="noopener noreferrer" title="Open official stock page" aria-label={`Open ${row.symbol} official stock page (new tab)`}>↗</a>}

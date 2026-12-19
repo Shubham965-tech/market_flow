@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FLOW_HEIGHT, flowCurveY, flowRankLabel, layoutFlow, nearestFlowCurve, rankFlowStocks } from '../src/flow-layout.js';
+import { flowCurveY, flowRankLabel, layoutFlow, nearestFlowCurve, rankFlowStocks } from '../src/flow-layout.js';
 
 test('the full network ranks both directions and omits unchanged stocks and retains unquoted and missing-metric stocks', () => {
   const stocks = Array.from({ length: 500 }, (_, index) => ({
@@ -18,11 +18,10 @@ test('the full network ranks both directions and omits unchanged stocks and reta
   assert.equal(byVolume.up[0].row.id, 1);
   assert.equal(flowRankLabel(byVolume.up.at(-1)), 'Bullish · Unranked');
 
-  const { curves, zoomHeight } = layoutFlow(ranked);
+  const curves = layoutFlow(ranked);
   assert.equal(new Set(curves.map(entry => entry.row.id)).size, 401);
   assert.equal(curves.length, 401);
-  for (const [index, curve] of curves.entries()) {
-    if (index) assert.ok((curve.y - curves[index - 1].y) * zoomHeight / FLOW_HEIGHT >= 13.99);
+  for (const curve of curves) {
     assert.strictEqual(nearestFlowCurve(curves, 380, curve.y, .1), curve);
     for (const x of [20, 126, 231, 340, 373.9]) {
       assert.strictEqual(nearestFlowCurve(curves, x, flowCurveY(curve, x), .1), curve);
@@ -35,10 +34,10 @@ test('the woven paths cross without changing rank endpoint order or flickering o
   const stocks = Array.from({ length: 40 }, (_, i) => ({ id: i, symbol: `STOCK${i}`, pct: i < 20 ? i + 1 : -i }));
   const groups = rankFlowStocks(stocks, 'pct');
   const cache = new Map();
-  const { curves } = layoutFlow(groups, cache);
+  const curves = layoutFlow(groups, cache);
   assert.ok(curves.some((upper, i) => curves.slice(i + 1).some(lower =>
     upper.side !== lower.side && flowCurveY(upper, 120) > flowCurveY(lower, 120))));
-  const repeated = layoutFlow(groups, cache).curves;
+  const repeated = layoutFlow(groups, cache);
   for (const [i, curve] of curves.entries()) {
     assert.equal(curve.path, repeated[i].path);
     if (i) assert.ok(curve.y > curves[i - 1].y);

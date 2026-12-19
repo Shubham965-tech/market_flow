@@ -99,9 +99,7 @@ export function layoutFlow({ up, down, pending }, cache = new Map()) {
   for (const id of cache.keys()) {
     if (!liveIds.has(id)) cache.delete(id);
   }
-  const smallestGap = curves.reduce((gap, curve, index) => index ? Math.min(gap, curve.y - curves[index - 1].y) : gap, Infinity);
-  const zoomHeight = Math.ceil(FLOW_HEIGHT * 14 / smallestGap);
-  return { curves, zoomHeight };
+  return curves;
 }
 
 function interpolationAt(x) {

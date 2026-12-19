@@ -1,4 +1,4 @@
-import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import { FLOW_HEIGHT, FLOW_WIDTH, flowCurveY, flowRankLabel, layoutFlow, nearestFlowCurve } from './flow-layout.js';
 
 const ranking = { pct: 'Change %', value: 'Traded value', volume: 'Volume' };
@@ -48,35 +48,19 @@ const FlowLines = React.memo(function FlowLines({ curves, reduced }) {
     return curve.row.id === next.row.id && curve.path === next.path && curve.side === next.side && curve.rank === next.rank;
   }));
 
-function revealCurve(viewport, svg, y) {
-  const plot = svg.getBoundingClientRect();
-  const area = viewport.getBoundingClientRect();
-  const endpoint = plot.top + y / FLOW_HEIGHT * plot.height;
-  if (endpoint < area.top || endpoint > area.bottom) {
-    viewport.scrollTop += endpoint - area.top - area.height / 2;
-  }
-}
-
 export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, gridHoverId, onHighlight, onSelect, formatPrice, formatPercent }) {
   const container = useRef(null);
-  const viewport = useRef(null);
   const svg = useRef(null);
   const lastInspected = useRef(null);
   const geometryCache = useRef(new Map());
   const tooltipId = useId();
   const [position, setPosition] = useState({ x: 8, y: 8 });
-  const [zoomed, setZoomed] = useState(false);
-  const { curves, zoomHeight } = useMemo(() => layoutFlow(groups, geometryCache.current), [groups]);
+  const curves = useMemo(() => layoutFlow(groups, geometryCache.current), [groups]);
   const active = activeId == null ? null : curves.find(curve => curve.row.id === activeId);
   const fromGrid = gridHoverId == null ? null : curves.find(curve => curve.row.id === gridHoverId);
   const highlighted = fromGrid ?? active;
   const showTooltip = active && !fromGrid;
-  const gridCurveY = fromGrid?.y;
   const pending = groups.pending.length;
-
-  useLayoutEffect(() => {
-    if (zoomed && gridCurveY != null) revealCurve(viewport.current, svg.current, gridCurveY);
-  }, [zoomed, gridCurveY]);
 
   const highlight = (entry, clientX, clientY) => {
     if (entry?.row.id === activeId || (!entry && activeId == null)) return;
@@ -105,7 +89,6 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
     if (!entry) return;
     const labelX = 382;
     const labelY = flowCurveY(entry, labelX);
-    revealCurve(viewport.current, svg.current, labelY);
     const bounds = svg.current.getBoundingClientRect();
     highlight(entry, bounds.left + bounds.width * labelX / FLOW_WIDTH, bounds.top + labelY / FLOW_HEIGHT * bounds.height);
   };
@@ -128,22 +111,13 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
 
   return (
     <div className="flow" ref={container} data-flow-active={Boolean(highlighted) || undefined}>
-      <div className="flow-controls">
-        <div className="flow-counts">
-          <span className="up"><i /> Bullish <b>{groups.up.length}</b></span>
-          <span className="down"><i /> Bearish <b>{groups.down.length}</b></span>
-          {pending > 0 && <span><i /> Awaiting quote <b>{pending}</b></span>}
-        </div>
-        {curves.length > 0 && <button type="button" className="flow-zoom" aria-pressed={zoomed} onClick={() => {
-          viewport.current.scrollTop = 0;
-          onHighlight(null);
-          setZoomed(!zoomed);
-        }}>{zoomed ? 'Show overview' : 'Zoom lines'}</button>}
+      <div className="flow-counts">
+        <span className="up"><i /> Bullish <b>{groups.up.length}</b></span>
+        <span className="down"><i /> Bearish <b>{groups.down.length}</b></span>
+        {pending > 0 && <span><i /> Awaiting quote <b>{pending}</b></span>}
       </div>
-      <div className="flow-viewport" ref={viewport} data-flow-zoomed={zoomed || undefined}
-        onScroll={() => { if (document.activeElement !== svg.current) onHighlight(null); }}>
+      <div className="flow-viewport">
         <svg ref={svg} className="flow-svg" viewBox={`0 0 ${FLOW_WIDTH} ${FLOW_HEIGHT}`} preserveAspectRatio="none"
-          style={zoomed ? { height: `max(100%, ${zoomHeight}px)` } : undefined}
           role="group" tabIndex={curves.length ? 0 : undefined}
           aria-label={`Nifty 500 network, ${curves.length} stock curves. Use arrow keys to inspect and Enter to open a stock.`}
           aria-describedby={showTooltip ? tooltipId : undefined}

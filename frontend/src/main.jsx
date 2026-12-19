@@ -13,6 +13,7 @@ import { FLOW_RANKINGS, formatDisplacement, rankFlowStocks } from './flow-layout
 import logoUrl from './assets/profnitt-logo.webp';
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const MOVER_CARD_LIMIT = 18;
 const HistoricalPriceChart = React.lazy(() => import('./HistoricalPriceChart.jsx'));
 const moneyFormatter = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 const countFormatter = new Intl.NumberFormat('en-IN');
@@ -157,11 +158,11 @@ const Card = React.memo(function Card({ row, i, side, sort, onClick, onHover, hi
   );
 });
 
-const Group = React.memo(function Group({ side, rows, limit, onClick, onHover, sort, activeFlowId }) {
+const Group = React.memo(function Group({ side, rows, onClick, onHover, sort, activeFlowId }) {
   return (
     <section className={`group ${side}`} aria-label={`${side==='up'?'Bullish':'Bearish'} stocks ranked by ${FLOW_RANKINGS[sort].toLowerCase()}`}>
       <div className={`stock-grid${sort === 'displacement' ? ' stock-grid--displacement' : ''}`}>
-        {Array.from({ length: limit }, (_, i) => <Card key={rows[i]?.id || i} row={rows[i]} i={i} sort={sort}
+        {Array.from({ length: MOVER_CARD_LIMIT }, (_, i) => <Card key={rows[i]?.id || i} row={rows[i]} i={i} sort={sort}
           side={side} onClick={onClick} onHover={onHover} highlighted={rows[i]?.id === activeFlowId} />)}
       </div>
     </section>
@@ -309,10 +310,9 @@ function App() {
   const networkRows = useMemo(() => [...allRows, ...(data?.otherStocks || [])], [allRows, data?.otherStocks]);
   rowsRef.current = networkRows;
   const groups = useMemo(() => rankFlowStocks(networkRows, sort), [networkRows, sort]);
-  const cardLimit = sort === 'displacement' ? 20 : 18;
   const top = useMemo(() => Object.fromEntries(['up', 'down'].map(side => [
-    side, groups[side].slice(0, cardLimit).filter(entry => entry.rank != null).map(entry => entry.row),
-  ])), [groups, cardLimit]);
+    side, groups[side].slice(0, MOVER_CARD_LIMIT).filter(entry => entry.rank != null).map(entry => entry.row),
+  ])), [groups]);
   const { up, down } = top;
 
   const inGrid = id => id != null && (up.some(row => row.id === id) || down.some(row => row.id === id));
@@ -381,9 +381,9 @@ function App() {
           onHighlight={setActiveFlowId} onSelect={openFromFlow} formatPrice={money} formatPercent={percent} />
 
         <div className="groups" data-flow-active={flowActive || undefined}>
-          <Group side="up" rows={up} limit={cardLimit} onClick={setSelected} onHover={onCardHover} sort={sort} activeFlowId={highlightedId} />
+          <Group side="up" rows={up} onClick={setSelected} onHover={onCardHover} sort={sort} activeFlowId={highlightedId} />
           <div className="midline"><i /><span>MARKET PULSE</span><i /></div>
-          <Group side="down" rows={down} limit={cardLimit} onClick={setSelected} onHover={onCardHover} sort={sort} activeFlowId={highlightedId} />
+          <Group side="down" rows={down} onClick={setSelected} onHover={onCardHover} sort={sort} activeFlowId={highlightedId} />
         </div>
 
         <AnalyticsSidebar rows={allRows} breadth={breadth} sectors={data?.sectors} benchmarks={data?.benchmarks} timestamp={data?.stockTimestamp || data?.timestamp} onSelect={setSelected} Chart={Chart} />

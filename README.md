@@ -90,6 +90,10 @@ The stock detail uses completed five-minute candles assembled from Dhan's one-mi
 
 The guide describes the method's concepts. The five-candle baseline, three-candle origin search and Nifty 500 breadth are Market Flow's implementation choices.
 
+## Historical price chart
+
+Open a stock's **Price history** and select 1m, 5m, 15m, 1H, or 1D. Hover or tap a candle for its timestamp in IST and its open, high, low, and close. **Load older candles** fetches earlier pages within the history Dhan makes available for that instrument and interval.
+
 ## Company info
 
 Expand **Company info** in an eligible stock's detail view to see the company overview, return ratios and shareholding pattern that Dhan provides. The backend requests these sections on demand with the existing Dhan credentials and caches successful results for 15 minutes. Access depends on your account's Dhan API entitlement. See the [DhanHQ Company Info API](https://docs.dhanhq.co/markdown/api/v2/market-analytics/company-info.md).

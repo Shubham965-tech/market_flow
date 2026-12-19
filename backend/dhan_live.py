@@ -17,6 +17,7 @@ from last_session import read_snapshot,write_snapshot,prefer_cache,last_session_
 from identity import unique_rows, valid_isin
 from universe import load_constituents, restrict_master, fingerprint
 from dhan_credentials import Credentials, DEFAULT_TOKEN_URL, ProfnittTokens
+from chart_history import INTRADAY_INTERVALS, chart_bars, history_window
 
 ROOT=Path(__file__).resolve().parent
 MASTER='https://images.dhan.co/api-data/api-scrip-master.csv'
@@ -274,6 +275,7 @@ class Live:
         self.rest_books={};self.book_attempts={};self.book_resub_attempts={};self.book_recovery_checks=0;self.book_resubscriptions=0
         self.history_slots=threading.BoundedSemaphore(3);self.history_rate_lock=threading.Lock();self.history_next=0
         self.history_pending = {}
+        self.chart_history_cache = {}
         self.company_info_lock = threading.Lock()
         self.company_info_cache = {}
         self.company_info_pending = {}
@@ -1097,6 +1099,41 @@ class Live:
 
         return self.cached_history((segment, sid, str(day)), lambda: self.fetch_candles(segment, sid, day), lifetime)
 
+    def chart_history(self, segment, sid, interval, before=None):
+        with self.lock:
+            eligible = (segment, sid) in self.master or (segment, sid) in self.cached_rows
+        if segment not in ('NSE_EQ', 'BSE_EQ') or not eligible:
+            return {'status': 'unavailable', 'candles': [], 'nextBefore': None}
+
+        now = datetime.now(IST)
+        start, end, next_before = history_window(interval, now.date(), before)
+        if start >= end:
+            return {'status': 'updated', 'candles': [], 'nextBefore': None}
+
+        def fetch():
+            payload = dict(securityId=str(sid), exchangeSegment=segment, instrument='EQUITY',
+                           oi=False, fromDate=start.isoformat(), toDate=end.isoformat())
+            daily = interval == '1D'
+            if daily:
+                payload['expiryCode'] = 0
+            else:
+                payload['interval'] = INTRADAY_INTERVALS[interval]
+            try:
+                response = self.history_request('historical' if daily else 'intraday', payload)
+                candles = chart_bars(response, start, end, time.time())
+                return {'status': 'updated', 'candles': candles, 'nextBefore': next_before}
+            except (AttributeError, KeyError, TypeError, ValueError, OSError, HTTPReadError, OverflowError) as exc:
+                return {'status': 'unavailable', 'candles': [], 'nextBefore': None,
+                        'reason': safe_error('Dhan historical API', exc)}
+
+        def lifetime(result):
+            if result['status'] != 'updated':
+                return 5
+            return 30 if end > now.date() else 3600
+
+        return self.cached_history(('chart', segment, sid, interval, start, end), fetch, lifetime,
+                                   cache=self.chart_history_cache, limit=48)
+
     def order_block_context(self, segment, sid, day):
         with self.lock:
             eligible = (segment, sid) in self.master or (segment, sid) in self.cached_rows
@@ -1134,9 +1171,10 @@ class Live:
         return self.cached_history(('daily-range', segment, sid, str(day)), fetch,
                                    lambda result: 3600 if result['status'] == 'updated' else 30)
 
-    def cached_history(self, key, fetch, lifetime):
+    def cached_history(self, key, fetch, lifetime, *, cache=None, limit=512):
+        cache = self.history_cache if cache is None else cache
         with self.history_lock:
-            cached = self.history_cache.get(key)
+            cached = cache.get(key)
             if cached and time.monotonic() - cached[0] < lifetime(cached[1]):
                 return cached[1]
             pending = self.history_pending.get(key)
@@ -1155,9 +1193,9 @@ class Live:
                 pending.set_exception(exc)
             raise
         with self.history_lock:
-            if len(self.history_cache) >= 512 and key not in self.history_cache:
-                self.history_cache.pop(next(iter(self.history_cache)))
-            self.history_cache[key] = (time.monotonic(), result)
+            if len(cache) >= limit and key not in cache:
+                cache.pop(next(iter(cache)))
+            cache[key] = (time.monotonic(), result)
             self.history_pending.pop(key)
             pending.set_result(result)
         return result

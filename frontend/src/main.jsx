@@ -13,6 +13,7 @@ import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
 import logoUrl from './assets/profnitt-logo.webp';
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const HistoricalPriceChart = React.lazy(() => import('./HistoricalPriceChart.jsx'));
 const moneyFormatter = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 const countFormatter = new Intl.NumberFormat('en-IN');
 const money = x => x == null ? '—' : moneyFormatter.format(x);
@@ -313,9 +314,11 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
         {row.priceSource === 'dailyClose'
           ? <p className="muted">Dhan daily close · {date(row.timestamp)}</p>
           : row.timestamp && <p className="muted">Last trade {time(row.timestamp)} IST {detailConnection!=='open'?'· Reconnecting':detail?.status==='closed'?'· Market closed':detail?.status==='stale'?'· Quote delayed':detail?.status==='quiet'?'· No recent trades':''}</p>}
-        {day&&combined.length<=1&&historyStatus&&historyStatus!=='updated'&&<p className="muted">{historyStatus==='loading'?'Loading chart…':'History unavailable · retrying'}</p>}
-        <details className="detail-price-history" open>
-          <summary>Price history</summary>
+        {row.securityId && <React.Suspense fallback={<p className="muted">Loading price chart…</p>}>
+          <HistoricalPriceChart api={API} row={row} formatPrice={money} />
+        </React.Suspense>}
+        <details className="detail-price-history">
+          <summary>Live price history</summary>
           <div className="detail-chart"><Chart row={chartRow} big /></div>
         </details>
         <div className="detail-grid">

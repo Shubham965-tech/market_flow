@@ -5,7 +5,8 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -122,6 +123,12 @@ def constituents():
 @app.get('/api/history')
 def history(segment: str, id: int, day: str):
     return live.candles(segment, id, day)
+
+
+@app.get('/api/chart-history')
+def chart_history(segment: str, id: int, interval: Literal['1m', '5m', '15m', '1H', '1D'] = '1D',
+                  before: date | None = None):
+    return live.chart_history(segment, id, interval, before)
 
 
 @app.get('/api/order-block-context')

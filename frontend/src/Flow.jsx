@@ -1,9 +1,9 @@
 import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FLOW_HEIGHT, FLOW_WIDTH, FLOW_RANKINGS, flowCurveY, flowRankLabel, formatDisplacement, layoutFlow, nearestFlowCurve } from './flow-layout.js';
+import { FLOW_HEIGHT, FLOW_WIDTH, flowCurveY, flowRankLabel, formatDisplacement, layoutFlow, nearestFlowCurve } from './flow-layout.js';
 
-function FlowTooltip({ entry, sort, id, position, formatPrice, formatPercent }) {
-  const { row, side, rank } = entry;
+function FlowTooltip({ entry, id, position, formatPrice, formatPercent }) {
+  const { row, side } = entry;
   const fromOpen = row.open > 0 && Number.isFinite(row.price) ? (row.price / row.open - 1) * 100 : null;
   const momentumMinutes = Math.round(row.momentumSeconds / 60);
   const tooltip = useRef(null);
@@ -60,14 +60,11 @@ function FlowTooltip({ entry, sort, id, position, formatPrice, formatPercent }) 
         <span className={side}>{formatPercent(row.pct)}</span>
       </div>
       <dl>
-        {rank != null && <><dt>Rank by</dt><dd>{FLOW_RANKINGS[sort]}</dd></>}
-        {sort === 'displacement' && Number.isFinite(row.displacement) && <>
-          <dt>Displacement</dt><dd>{formatDisplacement(row.displacement)}</dd>
+        {Number.isFinite(row.displacement) && <>
+          <dt>Score</dt><dd>{formatDisplacement(row.displacement)}</dd>
           <dt>{row.adr20Fallback ? 'ADR fallback' : `ADR (${row.adr20Sessions} sessions)`}</dt>
           <dd>{formatPercent(row.adr20).replace(/^\+/, '')}</dd>
         </>}
-        {sort === 'value' && row.valueText && <><dt>Traded value</dt><dd>₹{row.valueText}</dd></>}
-        {sort === 'volume' && row.volumeText && <><dt>Volume</dt><dd>{row.volumeText}</dd></>}
         {fromOpen !== null && <><dt>From open</dt><dd>{formatPercent(row.fromOpen ?? fromOpen)}</dd></>}
         {Number.isFinite(row.momentum) && momentumMinutes > 0 && <>
           <dt>~{momentumMinutes}m change</dt><dd>{formatPercent(row.momentum)}</dd>
@@ -93,7 +90,7 @@ const FlowLines = React.memo(function FlowLines({ curves, reduced }) {
     return curve.row.id === next.row.id && curve.path === next.path && curve.side === next.side && curve.rank === next.rank;
   }));
 
-export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, gridHover, onHighlight, onSelect, formatPrice, formatPercent }) {
+export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHover, onHighlight, onSelect, formatPrice, formatPercent }) {
   const svg = useRef(null);
   const lastInspected = useRef(null);
   const geometryCache = useRef(new Map());
@@ -193,7 +190,7 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
               strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           </g>}
         </svg>
-        {highlighted && <FlowTooltip entry={highlighted} sort={sort} id={tooltipId} position={fromGrid ? gridHover.position : position}
+        {highlighted && <FlowTooltip entry={highlighted} id={tooltipId} position={fromGrid ? gridHover.position : position}
           formatPrice={formatPrice} formatPercent={formatPercent} />}
       </div>
     </div>

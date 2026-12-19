@@ -9,7 +9,7 @@ import { CompanyInfo } from './CompanyInfo.jsx';
 import { StockDirectory } from './StockDirectory.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
 import { Flow } from './Flow.jsx';
-import { FLOW_RANKINGS, formatDisplacement, rankFlowStocks } from './flow-layout.js';
+import { formatDisplacement, rankFlowStocks } from './flow-layout.js';
 import logoUrl from './assets/profnitt-logo.webp';
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
@@ -131,7 +131,7 @@ function StatusDot({ status }) {
   return <div className={`connection dot-only ${cls}`} title={label} aria-label={label}><i /></div>;
 }
 
-const Card = React.memo(function Card({ row, i, side, sort, onClick, onHover, highlighted }) {
+const Card = React.memo(function Card({ row, i, side, onClick, onHover, highlighted }) {
   const quoteTime = row?.timestamp && (row.priceSource === 'dailyClose'
     ? `Daily close ${date(row.timestamp)}`
     : `Last trade ${time(row.timestamp)} IST`);
@@ -150,7 +150,7 @@ const Card = React.memo(function Card({ row, i, side, sort, onClick, onHover, hi
         title={row ? `${row.symbol} · ₹${money(row.price)}${quoteTime ? ` · ${quoteTime}` : ''}` : 'Awaiting market data'}
       >
         <div className="stock-top"><strong>{row?.symbol || '—'}</strong><span>{String(i + 1).padStart(2, '0')}</span></div>
-        <div className="stock-mid"><b>{sort === 'displacement' ? formatDisplacement(row?.displacement) : percent(row?.pct)}</b><Chart row={row} /></div>
+        <div className="stock-mid"><b>{formatDisplacement(row?.displacement)}</b><Chart row={row} /></div>
         <div className="stock-bottom"><span>{row ? `₹${money(row.price)}` : '—'}</span></div>
       </button>
       {row?.url && <a className="stock-external" href={row.url} target="_blank" rel="noopener noreferrer" title="Open official stock page" aria-label={`Open ${row.symbol} official stock page (new tab)`}>↗</a>}
@@ -158,11 +158,11 @@ const Card = React.memo(function Card({ row, i, side, sort, onClick, onHover, hi
   );
 });
 
-const Group = React.memo(function Group({ side, rows, onClick, onHover, sort, activeFlowId }) {
+const Group = React.memo(function Group({ side, rows, onClick, onHover, activeFlowId }) {
   return (
-    <section className={`group ${side}`} aria-label={`${side==='up'?'Bullish':'Bearish'} stocks ranked by ${FLOW_RANKINGS[sort].toLowerCase()}`}>
-      <div className={`stock-grid${sort === 'displacement' ? ' stock-grid--displacement' : ''}`}>
-        {Array.from({ length: MOVER_CARD_LIMIT }, (_, i) => <Card key={rows[i]?.id || i} row={rows[i]} i={i} sort={sort}
+    <section className={`group ${side}`} aria-label={`${side === 'up' ? 'Bullish' : 'Bearish'} stocks`}>
+      <div className="stock-grid">
+        {Array.from({ length: MOVER_CARD_LIMIT }, (_, i) => <Card key={rows[i]?.id || i} row={rows[i]} i={i}
           side={side} onClick={onClick} onHover={onHover} highlighted={rows[i]?.id === activeFlowId} />)}
       </div>
     </section>
@@ -258,7 +258,6 @@ const LiveClock = React.memo(function LiveClock() {
 function App() {
   const [response, setResponse] = useState(null);
   const [err, setErr] = useState('');
-  const [sort, setSort] = useState('displacement');
   const [selected, setSelected] = useState(null);
   const [reduced, setReduced] = useState(false);
   const [activeFlowId, setActiveFlowId] = useState(null);
@@ -296,7 +295,7 @@ function App() {
     streamRef.current=stream;
     return ()=>{cancelAnimationFrame(paint);stream.close();streamRef.current=null;};
   },[]);
-  useEffect(()=>{if(transport==='open')streamRef.current?.send(`sort:${sort}`)},[transport,sort]);
+  useEffect(()=>{if(transport==='open')streamRef.current?.send('sort:displacement')},[transport]);
   const data = response?.data;
   const sortedSectors = useMemo(() => {
     const liveSectors = (data?.sectors || []).filter(s => Number.isFinite(s?.pct));
@@ -309,7 +308,7 @@ function App() {
   const allRows = useMemo(() => [...advances, ...declines], [advances, declines]);
   const networkRows = useMemo(() => [...allRows, ...(data?.otherStocks || [])], [allRows, data?.otherStocks]);
   rowsRef.current = networkRows;
-  const groups = useMemo(() => rankFlowStocks(networkRows, sort), [networkRows, sort]);
+  const groups = useMemo(() => rankFlowStocks(networkRows, 'displacement'), [networkRows]);
   const top = useMemo(() => Object.fromEntries(['up', 'down'].map(side => [
     side, groups[side].slice(0, MOVER_CARD_LIMIT).filter(entry => entry.rank != null).map(entry => entry.row),
   ])), [groups]);
@@ -351,9 +350,6 @@ function App() {
           <div className="breadth-bar"><i style={{ width: `${total ? breadth.Advances / total * 100 : 0}%` }} /><i style={{ width: `${total ? breadth.Unchange / total * 100 : 0}%` }} /><i style={{ width: `${total ? breadth.Declines / total * 100 : 0}%` }} /></div>
           <span className="total">{data?.constituentCount ? `${count(data.constituentCount)} CONSTITUENTS` : 'NIFTY 500'}</span>
         </div>
-        <div className="controls"><label>RANK BY <select aria-label="Rank stocks by" value={sort} onChange={e=>setSort(e.target.value)}>
-          {Object.entries(FLOW_RANKINGS).map(([metric, label]) => <option key={metric} value={metric}>{label}</option>)}
-        </select></label></div>
       </div>
 
       <StockDirectory api={API} onSelect={openFromDirectory} />
@@ -377,13 +373,13 @@ function App() {
           {response?.indicesError && <small className="sector-note">Sector data delayed</small>}
         </aside>
 
-        <Flow groups={groups} sort={sort} reduced={reduced} activeId={activeFlowId} gridHover={gridHover}
+        <Flow groups={groups} reduced={reduced} activeId={activeFlowId} gridHover={gridHover}
           onHighlight={setActiveFlowId} onSelect={openFromFlow} formatPrice={money} formatPercent={percent} />
 
         <div className="groups" data-flow-active={flowActive || undefined}>
-          <Group side="up" rows={up} onClick={setSelected} onHover={onCardHover} sort={sort} activeFlowId={highlightedId} />
+          <Group side="up" rows={up} onClick={setSelected} onHover={onCardHover} activeFlowId={highlightedId} />
           <div className="midline"><i /><span>MARKET PULSE</span><i /></div>
-          <Group side="down" rows={down} onClick={setSelected} onHover={onCardHover} sort={sort} activeFlowId={highlightedId} />
+          <Group side="down" rows={down} onClick={setSelected} onHover={onCardHover} activeFlowId={highlightedId} />
         </div>
 
         <AnalyticsSidebar rows={allRows} breadth={breadth} sectors={data?.sectors} benchmarks={data?.benchmarks} timestamp={data?.stockTimestamp || data?.timestamp} onSelect={setSelected} Chart={Chart} />

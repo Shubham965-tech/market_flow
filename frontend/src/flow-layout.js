@@ -2,7 +2,6 @@ import { rankMovers } from './chart-utils.js';
 
 export const FLOW_WIDTH = 394;
 export const FLOW_HEIGHT = 600;
-export const FLOW_RANKINGS = { displacement: 'Displacement', pct: 'Change %', value: 'Traded value', volume: 'Volume' };
 export const formatDisplacement = value => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${value.toFixed(2)}×` : '—';
 
 const origin = FLOW_HEIGHT / 2;

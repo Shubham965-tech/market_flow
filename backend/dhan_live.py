@@ -330,16 +330,33 @@ class Live:
         with self.lock:
             self.cached=read_snapshot(self.cache_path);self.cache_started=True
             if self.cached and self.universe_id is not None:
-                cached_rows=self.cached['data'].get('advances',[])+self.cached['data'].get('declines',[])
+                cached_data = self.cached['data']
+                cached_rows = cached_data.get('advances', []) + cached_data.get('declines', [])
+                cached_rows += [row for row in cached_data.get('otherStocks', []) if row.get('tradeTime')]
                 if self.cached.get('universeId')!=self.universe_id or any((r.get('exchangeSegment'),r.get('securityId')) not in self.master for r in cached_rows):self.cached=None
             if self.cached:
                 data=self.cached['data'];rows=unique_rows(data.get('advances',[])+data.get('declines',[]))
                 data['advances']=[r for r in rows if r['pct']>0];data['declines']=[r for r in rows if r['pct']<0]
+                data['otherStocks'] = self.other_stocks(data.get('otherStocks', []), {row['id'] for row in rows})
                 if not data.get('uniqueBreadth'):data['legacyBreadth']=True
             self.index_cache()
     def index_cache(self):
         data=(self.cached or {}).get('data',{})
-        self.cached_rows={(r['exchangeSegment'],r['securityId']):r for r in data.get('advances',[])+data.get('declines',[])}
+        rows = data.get('advances', []) + data.get('declines', [])
+        rows += [row for row in data.get('otherStocks', []) if row.get('tradeTime')]
+        self.cached_rows = {(row['exchangeSegment'], row['securityId']): row for row in rows}
+
+    def other_stocks(self, quotes, movers):
+        # Keep one lightweight row per remaining constituent. Histories stay with mover cards.
+        fields = {
+            'id', 'symbol', 'name', 'exchangeSegment', 'securityId', 'isin', 'url',
+            'price', 'pct', 'open', 'high', 'low', 'previousClose', 'change', 'timestamp',
+            'tradeTime', 'priceSource', 'volume', 'volumeText', 'value', 'valueText',
+            'momentum', 'momentumSeconds',
+        }
+        by_id = {stock['id']: stock for stock in self.constituents if stock['id'] not in movers}
+        by_id.update((row['id'], row) for row in quotes if row['id'] not in movers)
+        return [{key: value for key, value in by_id[stock_id].items() if key in fields} for stock_id in sorted(by_id)]
     def display(self):
         with self.lock:
             use=prefer_cache(self.data,self.cached)
@@ -860,7 +877,7 @@ class Live:
         benchmarks=[index_rows.get(n,dict(index=n,last=None,pct=None)) for n in BENCHMARKS]
         stock_latest=max((r['tradeTime'] for r in rows),default=0)
         daily_close_count = sum(row.get('priceSource') == 'dailyClose' for row in rows)
-        new_data=dict(universe='NIFTY 500' if self.universe_id is not None else None,constituentCount=self.member_count or None,timestamp=timestamp,stockTimestamp=datetime.fromtimestamp(stock_latest,IST).isoformat() if stock_latest else None,breadth=counts,dailyCloseCount=daily_close_count,uniqueBreadth=True,breadthCoverage=1,advances=[r for r in a if r['id'] in keep],declines=[r for r in d if r['id'] in keep],sectors=sectors,benchmarks=benchmarks)
+        new_data=dict(universe='NIFTY 500' if self.universe_id is not None else None,constituentCount=self.member_count or None,timestamp=timestamp,stockTimestamp=datetime.fromtimestamp(stock_latest,IST).isoformat() if stock_latest else None,breadth=counts,dailyCloseCount=daily_close_count,uniqueBreadth=True,breadthCoverage=1,advances=[r for r in a if r['id'] in keep],declines=[r for r in d if r['id'] in keep],otherStocks=self.other_stocks(rows, keep),sectors=sectors,benchmarks=benchmarks)
         with self.lock:
             if self.day != day:
                 return

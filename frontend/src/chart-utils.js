@@ -54,7 +54,8 @@ export function smoothPath(points) {
 // Split by signed session change first, then apply the chosen ranking metric.
 export function rankMovers(rows, side, limit = 18, metric = 'pct') {
   const change = (a,b) => side === 'up' ? b.pct-a.pct : a.pct-b.pct;
-  return rows.filter(r => Number.isFinite(r.pct) && (side === 'up' ? r.pct > 0 : r.pct < 0) && (metric === 'pct' || Number.isFinite(r[metric])))
+  const direction = { up: 1, down: -1, flat: 0 }[side];
+  return rows.filter(r => Math.sign(r.pct) === direction && Number.isFinite(r.pct) && (metric === 'pct' || Number.isFinite(r[metric])))
     .sort((a,b) => (metric === 'pct' ? change(a,b) : b[metric]-a[metric]) || change(a,b) || String(a.symbol).localeCompare(String(b.symbol)) || String(a.id).localeCompare(String(b.id)))
     .slice(0,limit);
 }

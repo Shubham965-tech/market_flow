@@ -1,19 +1,7 @@
 import React, { useId, useMemo, useRef, useState } from 'react';
+import { FLOW_HEIGHT, FLOW_WIDTH, flowRankLabel, layoutFlow, nearestFlowCurve } from './flow-layout.js';
 
 const ranking = { pct: 'Change %', value: 'Traded value', volume: 'Volume' };
-
-function curve(side, index) {
-  const direction = side === 'up' ? -1 : 1;
-  const spread = 246 - index * 13;
-  const y = 300 + direction * spread;
-  const start = 300 + direction * (2 + spread * .02);
-  return { y, path: `M 2 ${start} C 90 ${start}, 145 ${y}, 265 ${y} H 390` };
-}
-
-const sides = ['up', 'down'];
-const idleCurves = sides.flatMap(side => Array.from({ length: 18 }, (_, index) => ({
-  ...curve(side, index), key: `${side}-${index}`, side,
-})));
 
 function FlowTooltip({ entry, sort, id, position, formatPrice, formatPercent }) {
   const { row, side, rank } = entry;
@@ -24,15 +12,15 @@ function FlowTooltip({ entry, sort, id, position, formatPrice, formatPercent }) 
       style={{ '--tip-left': `${position.x}px`, '--tip-top': `${position.y}px` }}>
       <div className="flow-tooltip-title">
         <strong>{row.symbol}</strong>
-        <span className={side}>{side === 'up' ? 'Bullish' : 'Bearish'} #{rank}</span>
+        <span className={side}>{flowRankLabel(entry)}</span>
       </div>
       {row.name && <div className="flow-tooltip-name">{row.name}</div>}
       <div className="flow-tooltip-quote">
-        <b>{Number.isFinite(row.price) ? `₹${formatPrice(row.price)}` : '—'}</b>
+        <b>{Number.isFinite(row.price) ? `₹${formatPrice(row.price)}` : 'Quote unavailable'}</b>
         <span className={side}>{formatPercent(row.pct)}</span>
       </div>
       <dl>
-        <dt>Rank by</dt><dd>{ranking[sort]}</dd>
+        {rank != null && <><dt>Rank by</dt><dd>{ranking[sort]}</dd></>}
         {sort === 'value' && row.valueText && <><dt>Traded value</dt><dd>₹{row.valueText}</dd></>}
         {sort === 'volume' && row.volumeText && <><dt>Volume</dt><dd>{row.volumeText}</dd></>}
         {fromOpen !== null && <><dt>From open</dt><dd>{formatPercent(fromOpen)}</dd></>}
@@ -44,83 +32,143 @@ function FlowTooltip({ entry, sort, id, position, formatPrice, formatPercent }) 
   );
 }
 
-export const Flow = React.memo(function Flow({ up, down, sort, reduced, activeId, onHighlight, onSelect, formatPrice, formatPercent }) {
+const FlowLines = React.memo(function FlowLines({ curves, reduced }) {
+  return curves.map(({ row, path, side, rank }) => (
+    <g key={row.id} className={`flow-stock ${side}`} aria-hidden="true">
+      <path className="flow-trace" d={path} data-stock-id={row.id} />
+      {!reduced && (side === 'up' || side === 'down') && rank != null && rank <= 18 && rank % 4 === 1 && (
+        <path className="flow-pulse flow-stock-pulse" d={path} pathLength={230} strokeDasharray="4 226"
+          style={{ animationDelay: `-${rank * .67}s` }} />
+      )}
+    </g>
+  ));
+}, (before, after) => before.reduced === after.reduced && before.curves.length === after.curves.length
+  && before.curves.every((curve, index) => {
+    const next = after.curves[index];
+    return curve.row.id === next.row.id && curve.path === next.path && curve.side === next.side && curve.rank === next.rank;
+  }));
+
+export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, onHighlight, onSelect, formatPrice, formatPercent }) {
   const container = useRef(null);
+  const viewport = useRef(null);
+  const svg = useRef(null);
+  const lastInspected = useRef(null);
   const tooltipId = useId();
   const [position, setPosition] = useState({ x: 8, y: 8 });
-  const entries = useMemo(() => sides.flatMap(side => (side === 'up' ? up : down).map((row, index) => ({
-    ...curve(side, index), row, side, rank: index + 1,
-  }))), [up, down]);
-  const active = entries.find(entry => entry.row.id === activeId);
+  const [zoomed, setZoomed] = useState(false);
+  const { curves, zoomHeight } = useMemo(() => layoutFlow(groups), [groups]);
+  const active = activeId == null ? null : curves.find(curve => curve.row.id === activeId);
+  const flat = groups.neutral.filter(entry => entry.side === 'flat').length;
+  const pending = groups.neutral.length - flat;
 
-  const highlight = (event, entry) => {
-    if (event.pointerType === 'touch') return;
-    const bounds = container.current.getBoundingClientRect();
-    const focus = event.type === 'focus';
-    const x = focus ? bounds.width * .65 : event.clientX - bounds.left;
-    const y = focus ? entry.y / 600 * bounds.height : event.clientY - bounds.top;
-    setPosition({
-      x: x + 12,
-      y: y > bounds.height - 155 ? y - 145 : y + 14,
-    });
-    onHighlight(entry.row.id);
+  const highlight = (entry, clientX, clientY) => {
+    if (entry?.row.id === activeId || (!entry && activeId == null)) return;
+    if (entry) {
+      lastInspected.current = entry.row.id;
+      const bounds = container.current.getBoundingClientRect();
+      const y = clientY - bounds.top;
+      setPosition({
+        x: clientX - bounds.left + 12,
+        y: y > bounds.height - 155 ? y - 145 : y + 14,
+      });
+    }
+    onHighlight(entry?.row.id ?? null);
+  };
+
+  const pointedCurve = event => {
+    const bounds = svg.current.getBoundingClientRect();
+    const scaleY = FLOW_HEIGHT / bounds.height;
+    return nearestFlowCurve(curves,
+      (event.clientX - bounds.left) * FLOW_WIDTH / bounds.width,
+      (event.clientY - bounds.top) * scaleY, 8 * scaleY);
+  };
+
+  const inspect = index => {
+    const entry = curves[index];
+    if (!entry) return;
+    const plot = svg.current.getBoundingClientRect();
+    const area = viewport.current.getBoundingClientRect();
+    const y = plot.top + entry.y / FLOW_HEIGHT * plot.height;
+    if (y < area.top || y > area.bottom) {
+      viewport.current.scrollTop += y - area.top - area.height / 2;
+    }
+    const bounds = svg.current.getBoundingClientRect();
+    highlight(entry, bounds.left + bounds.width * .65, bounds.top + entry.y / FLOW_HEIGHT * bounds.height);
+  };
+
+  const navigate = event => {
+    const current = active ? curves.indexOf(active) : -1;
+    if (event.key === 'Escape') {
+      onHighlight(null);
+    } else if ((event.key === 'Enter' || event.key === ' ') && active) {
+      event.preventDefault();
+      onSelect(active.row);
+    } else if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      const last = curves.length - 1;
+      const index = event.key === 'Home' ? 0 : event.key === 'End' ? last
+        : Math.max(0, Math.min(last, current + (event.key === 'ArrowUp' ? -1 : 1)));
+      inspect(index);
+    }
   };
 
   return (
     <div className="flow" ref={container} data-flow-active={Boolean(active) || undefined}>
-      <div className="flow-legend"><span><i /> BULLISH FLOW</span><span><i /> BEARISH FLOW</span></div>
-      <svg className="flow-svg" viewBox="0 0 394 600" preserveAspectRatio="none" role="group" aria-label="Ranked stock curves">
-        <defs>
-          <filter id="flow-glow"><feGaussianBlur stdDeviation="3" /></filter>
-          <pattern id="flow-dots" width="14" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".65" fill="#786578" opacity=".27" /></pattern>
-        </defs>
-        <rect width="394" height="600" fill="url(#flow-dots)" />
-        <path d="M0 25 H238 L265 50 M265 50 V566 M318 50 V566 M2 300 H394" stroke="#85718d" strokeWidth=".7" fill="none" strokeDasharray="2 3" opacity=".55" />
-        {!entries.length && idleCurves.map(({ path, side, key }) => (
-          <path key={key} d={path} className={`flow-trace ${side}`} opacity=".08" />
-        ))}
-        {entries.map(entry => {
-          const { row, path, side, rank } = entry;
-          return (
-            <g key={row.id} className={`flow-stock ${side}`} role="button" tabIndex={0}
-              aria-label={`Open ${row.symbol} details, ${side === 'up' ? 'bullish' : 'bearish'} rank ${rank}, ${ranking[sort]}`}
-              aria-describedby={active === entry ? tooltipId : undefined}
-              onPointerEnter={event => highlight(event, entry)} onPointerLeave={() => onHighlight(null)}
-              onFocus={event => highlight(event, entry)} onBlur={() => onHighlight(null)}
-              onClick={() => onSelect(row)}
-              onKeyDown={event => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  onSelect(row);
-                } else if (event.key === 'Escape') {
-                  onHighlight(null);
-                }
-              }}>
-              <path className="flow-trace" d={path} />
-              {!reduced && rank % 4 === 1 && <path className="flow-pulse flow-stock-pulse" d={path}
-                pathLength={230} strokeDasharray="4 226" style={{ animationDelay: `-${rank * .67}s` }} />}
-              <path className="flow-hit" d={path} />
-            </g>
-          );
-        })}
-        {active && <g className={`flow-highlight ${active.side}`} aria-hidden="true">
-          <path d={active.path} className="flow-halo" />
-          <path d={active.path} className="flow-highlight-line" />
-          <circle cx="390" cy={active.y} r="3" />
-        </g>}
-        <g aria-hidden="true" pointerEvents="none">
-          {[50, 300, 566].map((y, i) => (
-            <g key={y} fill={i === 1 ? '#efe6ff' : i === 0 ? '#ff63b2' : '#bc79ff'}>
-              <circle cx="265" cy={y} r="5" filter="url(#flow-glow)" />
-              <circle cx="265" cy={y} r="2.2" />
-              <circle cx="318" cy={y} r="2" />
-            </g>
-          ))}
-          <circle cx="2" cy="300" r="13" fill="#fda6ff" filter="url(#flow-glow)" opacity=".9" />
-          <circle cx="2" cy="300" r="3.5" fill="white" />
-        </g>
-      </svg>
-      <div className="flow-caption">MARKET FLOW</div>
+      <div className="flow-controls">
+        <div className="flow-counts">
+          <span className="up"><i /> Bullish <b>{groups.up.length}</b></span>
+          <span className="down"><i /> Bearish <b>{groups.down.length}</b></span>
+          {flat > 0 && <span><i /> Unchanged <b>{flat}</b></span>}
+          {pending > 0 && <span><i /> Awaiting quote <b>{pending}</b></span>}
+        </div>
+        {curves.length > 0 && <button type="button" className="flow-zoom" aria-pressed={zoomed} onClick={() => {
+          viewport.current.scrollTop = 0;
+          onHighlight(null);
+          setZoomed(!zoomed);
+        }}>{zoomed ? 'Show overview' : 'Zoom lines'}</button>}
+      </div>
+      <div className="flow-viewport" ref={viewport} data-flow-zoomed={zoomed || undefined}
+        onScroll={() => { if (document.activeElement !== svg.current) onHighlight(null); }}>
+        <svg ref={svg} className="flow-svg" viewBox={`0 0 ${FLOW_WIDTH} ${FLOW_HEIGHT}`} preserveAspectRatio="none"
+          style={zoomed ? { height: `max(100%, ${zoomHeight}px)` } : undefined}
+          role="group" tabIndex={curves.length ? 0 : undefined}
+          aria-label={`Nifty 500 network, ${curves.length} stock curves. Use arrow keys to inspect and Enter to open a stock.`}
+          aria-describedby={active ? tooltipId : undefined}
+          onPointerMove={event => {
+            if (event.pointerType === 'touch') return;
+            highlight(pointedCurve(event), event.clientX, event.clientY);
+          }}
+          onPointerLeave={() => { if (document.activeElement !== svg.current) onHighlight(null); }}
+          onClick={event => {
+            const entry = pointedCurve(event);
+            if (entry) {
+              lastInspected.current = entry.row.id;
+              onSelect(entry.row);
+            }
+          }}
+          onFocus={event => {
+            if (event.currentTarget.matches(':focus-visible')) {
+              inspect(Math.max(0, curves.findIndex(curve => curve.row.id === lastInspected.current)));
+            }
+          }}
+          onBlur={() => onHighlight(null)} onKeyDown={navigate}>
+          <defs>
+            <pattern id="flow-dots" width="14" height="16" patternUnits="userSpaceOnUse">
+              <circle cx="1" cy="1" r=".65" fill="#786578" opacity=".27" />
+            </pattern>
+          </defs>
+          <rect width={FLOW_WIDTH} height={FLOW_HEIGHT} fill="url(#flow-dots)" />
+          <path d="M0 25 H238 L265 50 M265 50 V566 M318 50 V566 M2 300 H394" stroke="#85718d" strokeWidth=".7"
+            vectorEffect="non-scaling-stroke" fill="none" strokeDasharray="2 3" opacity=".55" />
+          <FlowLines curves={curves} reduced={reduced} />
+          {active && <g className={`flow-highlight ${active.side}`} aria-hidden="true">
+            <path d={active.path} className="flow-halo" />
+            <path d={active.path} className="flow-highlight-line" />
+            <line x1="386" x2="390" y1={active.y} y2={active.y} stroke="currentColor"
+              strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          </g>}
+        </svg>
+      </div>
       {active && <FlowTooltip entry={active} sort={sort} id={tooltipId} position={position}
         formatPrice={formatPrice} formatPercent={formatPercent} />}
     </div>

@@ -52,3 +52,16 @@ test('stock quotes update independently of depth and keep stable history on book
   assert.throws(() => applyStockFrame(null, trade));
   assert.throws(() => applyStockFrame({ ...initial, row: null }, trade));
 });
+
+test('network-only stocks can gain a quote or move into the ranked cards without duplicates', () => {
+  const before = { data: { advances: [{ id: 'A', pct: 1, history: [] }], declines: [], otherStocks: [{ id: 'B' }] } };
+  const result = applyMarketFrame(before, { type: 'delta', data: {
+    advances: ['B'], otherStocks: ['A'], rowPatches: [
+      { id: 'A', fields: { pct: 0 }, removed: ['history'] },
+      { id: 'B', fields: { pct: 2, history: [{ price: 102 }] } },
+    ],
+  } });
+  assert.deepEqual(result.data.advances, [{ id: 'B', pct: 2, history: [{ price: 102 }] }]);
+  assert.deepEqual(result.data.otherStocks, [{ id: 'A', pct: 0 }]);
+  assert.deepEqual(before.data.otherStocks, [{ id: 'B' }]);
+});

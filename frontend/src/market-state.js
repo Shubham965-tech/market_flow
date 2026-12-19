@@ -1,4 +1,4 @@
-const groups = ['advances', 'declines'];
+const groups = ['advances', 'declines', 'otherStocks'];
 
 function applyRowPatch(old, { fields, removed, historyTail }) {
   const row = { ...old, ...fields };
@@ -23,12 +23,12 @@ export function applyStockFrame(previous, frame) {
 export function applyMarketFrame(previous, frame) {
   if (frame.type !== 'delta') return frame;
   if (!previous?.data) throw new Error('Market update arrived before its snapshot');
-  const { rows, rowPatches, advances, declines, ...fields } = frame.data;
+  const { rows, rowPatches, advances, declines, otherStocks, ...fields } = frame.data;
   let data = previous.data;
   if (Object.keys(frame.data).length) {
     data = { ...data, ...fields };
-    if (rows || rowPatches || advances || declines) {
-      const oldRows = new Map(groups.flatMap(group => previous.data[group].map(row => [row.id, row])));
+    if (rows || rowPatches || advances || declines || otherStocks) {
+      const oldRows = new Map(groups.flatMap(group => (previous.data[group] || []).map(row => [row.id, row])));
       const updates = new Map();
       for (const row of rows || []) {
         const old = oldRows.get(row.id);
@@ -41,8 +41,9 @@ export function applyMarketFrame(previous, frame) {
         updates.set(patch.id, applyRowPatch(old, patch));
       }
       for (const group of groups) {
-        if (!frame.data[group] && !data[group].some(row => updates.has(row.id))) continue;
-        const ids = frame.data[group] || data[group].map(row => row.id);
+        const original = data[group] || [];
+        if (!frame.data[group] && !original.some(row => updates.has(row.id))) continue;
+        const ids = frame.data[group] || original.map(row => row.id);
         data[group] = ids.map(id => updates.get(id) || oldRows.get(id));
       }
     }

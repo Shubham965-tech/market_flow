@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
-import { sortSectors, observedPoints, smoothPath, rankMovers, nearestPointIndex } from './chart-utils.js';
+import { sortSectors, observedPoints, smoothPath, nearestPointIndex } from './chart-utils.js';
 import { OrderBook } from './OrderBook.jsx';
 import { connectStream } from './stream.js';
 import { applyMarketFrame, applyStockFrame } from './market-state.js';
@@ -9,6 +9,7 @@ import { CompanyInfo } from './CompanyInfo.jsx';
 import { StockDirectory } from './StockDirectory.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
 import { Flow } from './Flow.jsx';
+import { rankFlowStocks } from './flow-layout.js';
 import logoUrl from './assets/profnitt-logo.webp';
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
@@ -294,10 +295,13 @@ function App() {
   const advances = useMemo(() => data?.advances || [], [data?.advances]);
   const declines = useMemo(() => data?.declines || [], [data?.declines]);
   const allRows = useMemo(() => [...advances, ...declines], [advances, declines]);
-  rowsRef.current=allRows;
-
-  const up = useMemo(() => rankMovers(advances,'up',18,sort), [advances,sort]);
-  const down = useMemo(() => rankMovers(declines,'down',18,sort), [declines,sort]);
+  const networkRows = useMemo(() => [...allRows, ...(data?.otherStocks || [])], [allRows, data?.otherStocks]);
+  rowsRef.current = networkRows;
+  const groups = useMemo(() => rankFlowStocks(networkRows, sort), [networkRows, sort]);
+  const top = useMemo(() => Object.fromEntries(['up', 'down'].map(side => [
+    side, groups[side].slice(0, 18).filter(entry => entry.rank != null).map(entry => entry.row),
+  ])), [groups]);
+  const { up, down } = top;
 
   const flowActive = activeFlowId != null && (up.some(row => row.id === activeFlowId) || down.some(row => row.id === activeFlowId));
   const total = breadth.Total || 0;
@@ -351,7 +355,7 @@ function App() {
           {response?.indicesError && <small className="sector-note">Sector data delayed</small>}
         </aside>
 
-        <Flow up={up} down={down} sort={sort} reduced={reduced} activeId={activeFlowId}
+        <Flow groups={groups} sort={sort} reduced={reduced} activeId={activeFlowId}
           onHighlight={setActiveFlowId} onSelect={openFromFlow} formatPrice={money} formatPercent={percent} />
 
         <div className="groups" data-flow-active={flowActive || undefined}>

@@ -61,6 +61,9 @@ app.add_middleware(CORSMiddleware, allow_origins=list(ORIGINS),
 def market_snapshot():
     with live.lock:
         data, cached = live.display()
+        if data is None and live.constituents:
+            data = dict(universe='NIFTY 500', constituentCount=len(live.constituents), breadth={'Total': 0},
+                        advances=[], declines=[], otherStocks=live.constituents)
         now = datetime.now(IST)
         last_stock = live.last_stock_received
         age = round((now.timestamp()-last_stock)*1000) if last_stock else None
@@ -243,16 +246,16 @@ def encode_market_delta(body, previous, *, compact=False):
         return encode_json({**body, 'type': 'snapshot'})
     patch = {}
     if old is not data:
-        groups = ('advances', 'declines')
+        groups = ('advances', 'declines', 'otherStocks')
         patch = {k:v for k,v in data.items() if k not in groups and old.get(k) != v}
-        old_rows = {r['id']:r for group in groups for r in old[group]}
+        old_rows = {r['id']:r for group in groups for r in old.get(group, [])}
         rows = []
         row_patches = []
         for group in groups:
-            ids = [r['id'] for r in data[group]]
-            if ids != [r['id'] for r in old[group]]:
+            ids = [r['id'] for r in data.get(group, [])]
+            if ids != [r['id'] for r in old.get(group, [])]:
                 patch[group] = ids
-            for row in data[group]:
+            for row in data.get(group, []):
                 old_row = old_rows.get(row['id'])
                 if row == old_row:
                     continue

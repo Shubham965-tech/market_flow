@@ -77,6 +77,38 @@ class Nifty500Tests(unittest.TestCase):
             live.ingest(key,{'previousClose':100});live.ingest(key,dict(price=p,tradeTime=int(time.time()),volume=10000,atp=100))
         live.publish();self.assertEqual(live.data['breadth']['Total'],1);self.assertEqual(live.data['universe'],'NIFTY 500');self.assertEqual(len(live.quotes),1)
         self.assertIsNone(live.stock('NSE_EQ',2));self.assertEqual(live.request_depth(2)['status'],'unavailable')
+
+    def test_network_keeps_every_constituent_and_restores_compact_quotes(self):
+        live = Live()
+        live.universe_id = 'test'
+        live.member_count = 500
+        for index in range(500):
+            key = ('NSE_EQ', index + 1)
+            stock = self.row(*key, f'S{index}')
+            live.master[key] = stock
+            live.constituents.append(stock)
+            if index < 499:
+                price = 110 + index / 100 if index < 200 else 90 - index / 100 if index < 400 else 100
+                live.quotes[key] = dict(price=price, previousClose=100, tradeTime=int(time.time()))
+        live.publish()
+        data = live.data
+        stocks = data['advances'] + data['declines'] + data['otherStocks']
+        self.assertEqual(len({stock['id'] for stock in stocks}), 500)
+        self.assertEqual(len(stocks), 500)
+        self.assertEqual(data['breadth'], dict(Advances=200, Declines=200, Unchange=99, Total=499))
+        extra = {stock['symbol']: stock for stock in data['otherStocks']}
+        self.assertEqual(extra['S480']['pct'], 0)
+        self.assertNotIn('history', extra['S480'])
+        self.assertNotIn('pct', extra['S499'])
+
+        with tempfile.TemporaryDirectory() as directory:
+            live.cache_path = Path(directory) / 'market.json'
+            live.persist()
+            live.restore_cache()
+            self.assertEqual(live.cached_rows['NSE_EQ', 481]['price'], 100)
+            self.assertNotIn(('NSE_EQ', 500), live.cached_rows)
+            self.assertEqual(live.cached['data']['otherStocks'], data['otherStocks'])
+
     def test_old_cache_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             live=Live();live.universe_id='new';live.cache_path=Path(d)/'cache.json';live.master={('NSE_EQ',1):self.row('NSE_EQ',1,'S0')}

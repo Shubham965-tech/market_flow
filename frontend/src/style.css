@@ -270,4 +270,5 @@
 .flow-tooltip dd{margin:0;text-align:right}
 .groups[data-flow-active] .stock:not([data-flow-highlighted]){opacity:.44}
 .groups .stock[data-flow-highlighted]{border-color:rgb(var(--rgb));box-shadow:0 0 14px rgba(var(--rgb),.35)}
+.stock-grid--displacement{grid-template-rows:minmax(0,1.45fr) repeat(6,minmax(0,1fr))}
 @media(prefers-reduced-motion:reduce){.flow-stock-pulse{display:none}}

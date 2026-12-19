@@ -2,6 +2,8 @@ import { rankMovers } from './chart-utils.js';
 
 export const FLOW_WIDTH = 394;
 export const FLOW_HEIGHT = 600;
+export const FLOW_RANKINGS = { displacement: 'Displacement', pct: 'Change %', value: 'Traded value', volume: 'Volume' };
+export const formatDisplacement = value => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${value.toFixed(2)}×` : '—';
 
 const origin = FLOW_HEIGHT / 2;
 const startX = 6;
@@ -19,8 +21,9 @@ export function flowRankLabel({ side, rank }) {
 export function rankFlowStocks(rows, sort) {
   const bySide = { up: [], down: [], pending: [] };
   for (const row of rows) {
-    if (row.pct === 0) continue;
-    const side = Number.isFinite(row.pct) ? row.pct > 0 ? 'up' : 'down' : 'pending';
+    const change = sort === 'displacement' ? row.fromOpen : row.pct;
+    if (sort !== 'displacement' && change === 0) continue;
+    const side = Number.isFinite(change) ? change > 0 ? 'up' : 'down' : 'pending';
     bySide[side].push(row);
   }
   const prepare = side => {

@@ -46,3 +46,19 @@ test('the woven paths cross without changing rank endpoint order or flickering o
   const duplicate = { ...first, row: { id: 505 } };
   assert.strictEqual(nearestFlowCurve([first, duplicate], 126, flowCurveY(first, 126), .1, 505), duplicate);
 });
+
+test('displacement uses signed opening moves and ranks by the rounded score', () => {
+  const stock = (symbol, fromOpen, displacement, pct) => ({ id: symbol, symbol, fromOpen, displacement, pct });
+  const rows = [
+    stock('BSE', 8.5, 1.55, 7), stock('LUPIN', 3.5, 2.50, -1),
+    stock('BANKBARODA', 3.8, 2.11, 0), stock('CUB', 7.2, 1.80, 14), stock('HAL', 2.3, 1.15, 4),
+    stock('NIFTYBEAR', -5, -3.20, 13), stock('FIRSTBEAR', -4, -4.10, -2), stock('FLATOPEN', 0, 0, 1),
+    stock('NOOPEN', undefined, undefined, 7),
+  ];
+  const groups = rankFlowStocks(rows, 'displacement');
+  assert.deepEqual(groups.up.map(entry => entry.row.symbol), ['LUPIN', 'BANKBARODA', 'CUB', 'BSE', 'HAL']);
+  assert.deepEqual(groups.down.map(entry => entry.row.symbol), ['FIRSTBEAR', 'NIFTYBEAR', 'FLATOPEN']);
+  assert.deepEqual(groups.pending.map(entry => entry.row.symbol), ['NOOPEN']);
+  const tied = rankFlowStocks([stock('ZETA', 6, 1.2, 5), stock('ALPHA', 1, 1.2, 0)], 'displacement');
+  assert.deepEqual(tied.up.map(entry => entry.row.symbol), ['ALPHA', 'ZETA']);
+});

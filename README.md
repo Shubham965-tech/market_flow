@@ -79,6 +79,12 @@ Open http://127.0.0.1:5173. The backend listens on 127.0.0.1:3000. `python check
 - Dhan historical API supplies completed one-minute candles on demand. Live chart observations are sampled in 10-second buckets; price hover shows nearest actual stored observation, not fabricated ticks. Momentum and volume surge require history; no synthetic market data.
 - Actual price changes depend on trades and Dhan publication. The app accepts distinct price changes within the same exchange second and discards older trades when the timestamp or cumulative volume identifies them. Depth can change while the last traded price stays the same. REST recovery confirms the five depth levels returned by Dhan. Buy/sell percentages use the same snapshot’s exchange-wide pending quantities when available, and fall back to the visible quantities otherwise. Cross-broker quotes can differ due to snapshot timing.
 
+## Displacement ranking
+
+The dashboard defaults to **Displacement**. It divides the percentage move from the session open by the mean daily range percentage, calculated as `(high - low) / close × 100` for up to 20 completed sessions before the quote date. The historical baseline requires at least 15 valid sessions. The tooltip labels the 2% fallback while the historical baseline is unavailable.
+
+Scores are rounded to two decimals before ranking. Stocks above the open are ranked from highest to lowest, and stocks at or below the open are ranked from lowest to highest. Ties use symbol order. The dashboard displays 20 cards per side and highlights the top three. Historical bars refresh in the background through the shared history rate limiter, while incoming quotes update the numerator.
+
 ## Order-block chart
 
 The stock detail shows one interactive chart with 1m, 5m, 15m, 1H, and 1D candles. **Order blocks** overlays zones calculated from completed candles in the selected timeframe. The crosshair shows the time in IST. Use **Load older candles** to browse earlier pages.

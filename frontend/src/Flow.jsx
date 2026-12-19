@@ -1,8 +1,6 @@
 import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FLOW_HEIGHT, FLOW_WIDTH, flowCurveY, flowRankLabel, layoutFlow, nearestFlowCurve } from './flow-layout.js';
-
-const ranking = { pct: 'Change %', value: 'Traded value', volume: 'Volume' };
+import { FLOW_HEIGHT, FLOW_WIDTH, FLOW_RANKINGS, flowCurveY, flowRankLabel, formatDisplacement, layoutFlow, nearestFlowCurve } from './flow-layout.js';
 
 function FlowTooltip({ entry, sort, id, position, formatPrice, formatPercent }) {
   const { row, side, rank } = entry;
@@ -62,10 +60,15 @@ function FlowTooltip({ entry, sort, id, position, formatPrice, formatPercent }) 
         <span className={side}>{formatPercent(row.pct)}</span>
       </div>
       <dl>
-        {rank != null && <><dt>Rank by</dt><dd>{ranking[sort]}</dd></>}
+        {rank != null && <><dt>Rank by</dt><dd>{FLOW_RANKINGS[sort]}</dd></>}
+        {sort === 'displacement' && Number.isFinite(row.displacement) && <>
+          <dt>Displacement</dt><dd>{formatDisplacement(row.displacement)}</dd>
+          <dt>{row.adr20Fallback ? 'ADR fallback' : `ADR (${row.adr20Sessions} sessions)`}</dt>
+          <dd>{formatPercent(row.adr20).replace(/^\+/, '')}</dd>
+        </>}
         {sort === 'value' && row.valueText && <><dt>Traded value</dt><dd>₹{row.valueText}</dd></>}
         {sort === 'volume' && row.volumeText && <><dt>Volume</dt><dd>{row.volumeText}</dd></>}
-        {fromOpen !== null && <><dt>From open</dt><dd>{formatPercent(fromOpen)}</dd></>}
+        {fromOpen !== null && <><dt>From open</dt><dd>{formatPercent(row.fromOpen ?? fromOpen)}</dd></>}
         {Number.isFinite(row.momentum) && momentumMinutes > 0 && <>
           <dt>~{momentumMinutes}m change</dt><dd>{formatPercent(row.momentum)}</dd>
         </>}

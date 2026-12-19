@@ -294,7 +294,7 @@ async def market_stream(ws: WebSocket, delta: bool = False, compact: bool = Fals
         return
 
     def on_message(text):
-        if text in ('sort:pct', 'sort:value', 'sort:volume'):
+        if text in ('sort:displacement', 'sort:pct', 'sort:value', 'sort:volume'):
             metric = text.split(':')[1]
             with live.lock:
                 if live.depth_sort != metric:

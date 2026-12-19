@@ -18,6 +18,7 @@ from identity import unique_rows, valid_isin
 from universe import load_constituents, restrict_master, fingerprint
 from dhan_credentials import Credentials, DEFAULT_TOKEN_URL, ProfnittTokens
 from chart_history import INTRADAY_INTERVALS, chart_bars, history_window
+from displacement import daily_range, displacement_fields, displacement_leaders, positive
 
 ROOT=Path(__file__).resolve().parent
 MASTER='https://images.dhan.co/api-data/api-scrip-master.csv'
@@ -276,6 +277,8 @@ class Live:
         self.history_slots=threading.BoundedSemaphore(3);self.history_rate_lock=threading.Lock();self.history_next=0
         self.history_pending = {}
         self.chart_history_cache = {}
+        self.adr_day = None
+        self.adr_cache = {}
         self.company_info_lock = threading.Lock()
         self.company_info_cache = {}
         self.company_info_pending = {}
@@ -338,6 +341,12 @@ class Live:
                 data=self.cached['data'];rows=unique_rows(data.get('advances',[])+data.get('declines',[]))
                 data['advances']=[r for r in rows if r['pct']>0];data['declines']=[r for r in rows if r['pct']<0]
                 data['otherStocks'] = self.other_stocks(data.get('otherStocks', []), {row['id'] for row in rows})
+                self.adr_day = datetime.fromisoformat(data['stockTimestamp']).astimezone(IST).date()
+                for row in rows + data['otherStocks']:
+                    if row.get('adr20Fallback') is False and positive(row.get('adr20')):
+                        self.adr_cache[row['exchangeSegment'], row['securityId']] = (row['adr20'], row['adr20Sessions'])
+                    elif 'displacement' not in row:
+                        row.update(displacement_fields(row.get('price'), row.get('open')))
                 if not data.get('uniqueBreadth'):data['legacyBreadth']=True
             self.index_cache()
     def index_cache(self):
@@ -352,7 +361,8 @@ class Live:
             'id', 'symbol', 'name', 'exchangeSegment', 'securityId', 'isin', 'url',
             'price', 'pct', 'open', 'high', 'low', 'previousClose', 'change', 'timestamp',
             'tradeTime', 'priceSource', 'volume', 'volumeText', 'value', 'valueText',
-            'momentum', 'momentumSeconds',
+            'momentum', 'momentumSeconds', 'history',
+            'fromOpen', 'adr20', 'adr20Sessions', 'adr20Fallback', 'displacement',
         }
         by_id = {stock['id']: stock for stock in self.constituents if stock['id'] not in movers}
         by_id.update((row['id'], row) for row in quotes if row['id'] not in movers)
@@ -436,17 +446,22 @@ class Live:
                 fromDate=str(prior_day), toDate=str(day + timedelta(days=1)),
             ))
             closes = {}
-            for timestamp, price in zip(bars['timestamp'], bars['close']):
+            opens = bars.get('open') or []
+            for index, (timestamp, price) in enumerate(zip(bars['timestamp'], bars['close'])):
                 if not isinstance(price, (float, int)) or not math.isfinite(price) or price <= 0:
                     continue
                 session_date = datetime.fromtimestamp(timestamp, IST).date()
-                closes[session_date] = (int(timestamp), price)
+                opened = opens[index] if index < len(opens) else None
+                closes[session_date] = (int(timestamp), price, opened)
             if day not in closes or prior_day not in closes:
                 return None
             # Dhan timestamps daily bars at the start of the date, not at the last trade.
-            timestamp, price = closes[day]
-            return dict(price=price, tradeTime=timestamp, priceSource='dailyClose',
-                        previousClose=closes[prior_day][1], previousCloseSource='dailyClose')
+            timestamp, price, opened = closes[day]
+            result = dict(price=price, tradeTime=timestamp, priceSource='dailyClose',
+                          previousClose=closes[prior_day][1], previousCloseSource='dailyClose')
+            if positive(opened):
+                result['open'] = opened
+            return result
         except (KeyError, TypeError, ValueError, OSError, HTTPReadError, OverflowError):
             return None
     def rest_quotes(self,keys):
@@ -640,6 +655,7 @@ class Live:
         threading.Thread(target=self.depth_loop,daemon=True).start()
         threading.Thread(target=self.publish_loop,daemon=True).start()
         threading.Thread(target=self.cache_loop,daemon=True).start()
+        threading.Thread(target=self.adr_loop, daemon=True).start()
         # Seed equities and indices in a single rate-limited REST quote request.
         # Keep WebSocket ingestion running during bootstrap; recovery protects newer ticks.
         def seed_then_recover():
@@ -822,21 +838,26 @@ class Live:
                 previous = self.history_snapshots.get(key)
                 histories[key] = previous if previous and previous[-1] is history[-1] else list(history)
             master=self.master;day=self.day
+            adr = self.adr_cache.copy() if self.adr_day == day else {}
         if session_open():
             quotes = {key: q for key, q in quotes.items() if q.get('priceSource') != 'dailyClose'}
         if not quotes:return
-        rows=[];latest=max((q.get('tradeTime',0) for q in quotes.values()),default=0)
+        rows=[];without_close=[];latest=max((q.get('tradeTime',0) for q in quotes.values()),default=0)
         if not latest:return
         timestamp=datetime.fromtimestamp(latest,IST).isoformat()
         counts=dict(Advances=0,Declines=0,Unchange=0,Total=0)
         for key,q in quotes.items():
             p=q.get('price');prev=q.get('previousClose');t=q.get('tradeTime')
-            if not p or not prev or prev<=0 or not t:continue
+            if not p or not t:continue
             if key[0]=='IDX_I' or key not in master:continue
-            pct=round((p/prev-1)*100,6)
             vol=q.get('volume');atp=q.get('atp');value=vol*atp if vol is not None and atp and atp>0 else None
-            r={**master[key],**q,'pct':pct,'change':p-prev,'value':value,'valueText':amount_text(value),'volumeText':amount_text(vol),'timestamp':datetime.fromtimestamp(t,IST).isoformat()}
-            rows.append(r)
+            r={**master[key],**q,'value':value,'valueText':amount_text(value),'volumeText':amount_text(vol),'timestamp':datetime.fromtimestamp(t,IST).isoformat()}
+            r.update(displacement_fields(p, q.get('open'), adr.get(key, (None, 0))))
+            if positive(prev):
+                r.update(pct=round((p/prev-1)*100,6), change=p-prev)
+                rows.append(r)
+            else:
+                without_close.append(r)
         rows=unique_rows(rows)
         for r in rows:
             pct=r['pct'];counts['Total']+=1;counts['Advances' if pct>0 else 'Declines' if pct<0 else 'Unchange']+=1
@@ -859,6 +880,8 @@ class Live:
         for pool in (a,d):
             for metric in (lambda r:abs(r['pct']),lambda r:r.get('value') or 0,lambda r:r.get('volume') or 0,lambda r:abs(r['momentum']) if r['momentum'] is not None else -1,lambda r:r['surge'] if r['surge'] is not None else -1,lambda r:r['rangePosition'] if r['rangePosition'] is not None else -1,lambda r:1-r['rangePosition'] if r['rangePosition'] is not None else -1):
                 for r in sorted(pool,key=lambda r:(-metric(r),r['symbol']))[:(18 if self.universe_id is not None else 24)]:keep[r['id']]=r
+        for leaders in displacement_leaders(rows + without_close):
+            keep.update((row['id'], row) for row in leaders)
         mini_history_cache = {}
         for r in keep.values():
             key = (r['exchangeSegment'], r['securityId'])
@@ -877,7 +900,8 @@ class Live:
         benchmarks=[index_rows.get(n,dict(index=n,last=None,pct=None)) for n in BENCHMARKS]
         stock_latest=max((r['tradeTime'] for r in rows),default=0)
         daily_close_count = sum(row.get('priceSource') == 'dailyClose' for row in rows)
-        new_data=dict(universe='NIFTY 500' if self.universe_id is not None else None,constituentCount=self.member_count or None,timestamp=timestamp,stockTimestamp=datetime.fromtimestamp(stock_latest,IST).isoformat() if stock_latest else None,breadth=counts,dailyCloseCount=daily_close_count,uniqueBreadth=True,breadthCoverage=1,advances=[r for r in a if r['id'] in keep],declines=[r for r in d if r['id'] in keep],otherStocks=self.other_stocks(rows, keep),sectors=sectors,benchmarks=benchmarks)
+        movers = {r['id'] for r in a + d if r['id'] in keep}
+        new_data=dict(universe='NIFTY 500' if self.universe_id is not None else None,constituentCount=self.member_count or None,timestamp=timestamp,stockTimestamp=datetime.fromtimestamp(stock_latest,IST).isoformat() if stock_latest else None,breadth=counts,dailyCloseCount=daily_close_count,uniqueBreadth=True,breadthCoverage=1,advances=[r for r in a if r['id'] in movers],declines=[r for r in d if r['id'] in movers],otherStocks=self.other_stocks(rows + without_close, movers),sectors=sectors,benchmarks=benchmarks)
         with self.lock:
             if self.day != day:
                 return
@@ -901,6 +925,9 @@ class Live:
                 credentialSource=credential_source,
                 tokenServiceStatus=self.token_service.status if self.token_service else 'Not configured',
                 tokenExpiresAt=datetime.fromtimestamp(expires, IST).isoformat() if expires else None,
+                adrSession=str(self.adr_day) if self.adr_day else None,
+                adrStocksChecked=len(self.adr_cache),
+                adrBaselinesAvailable=sum(positive(adr) for adr, _ in self.adr_cache.values()),
                 orderBookLevels=5,nseFeedMode=self.nse_feed_mode,latestEquityTradeAgeMs=self.equity_trade_age_ms(time.time()),universe='NIFTY 500',constituentCount=self.member_count,matchedConstituents=sum(k[0]=='NSE_EQ' for k in self.master),unmatchedSymbols=self.unmatched_symbols,membership=self.membership_info,stage=self.stage,masterInstruments=len(self.master),masterWithISIN=self.master_isins,nseFullPackets=self.nse_full_packets,cachedQuickNseBooks=len(self.quick_books),previousClosePackets=self.previous_close_packets,packetCodes=dict(self.packet_codes),invalidFrames=self.invalid_frames,quoteCloseCandidates=self.quote_close_candidates,quoteCloseUsed=self.quote_close_used,stockCloseSources=dict((src,sum(q.get('previousCloseSource')==src for k,q in self.quotes.items() if k[0]!='IDX_I')) for src in ('code6','intradayQuoteClose','restNetChange')),exampleQuotes=list(islice((dict(symbol=self.master.get(k,{}).get('symbol'),price=q.get('price'),previousClose=q.get('previousClose'),quoteClose=q.get('quoteClose'),source=q.get('previousCloseSource')) for k,q in self.quotes.items() if k[0]!='IDX_I' and q.get('price')),5)),stocksWithPreviousClose=sum('previousClose' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),connectedSockets=self.connections,subscribed=getattr(self,'subscribed',0),instrumentsWithQuotes=sum('price' in q for k,q in self.quotes.items() if k[0]!='IDX_I'),rankableStocks=(self.data or {}).get('breadth',{}).get('Total',0),expectedSockets=self.expected_sockets,stockPackets=self.stock_packets,indexPackets=self.index_packets,lastStockPacketAgeMs=round((time.time()-self.last_stock_received)*1000) if self.last_stock_received else None,socketErrors=dict(self.socket_errors),matchedIndices=sorted(m['symbol'] for k,m in self.master.items() if k[0]=='IDX_I'),quotePackets=self.received,lastPacketAgeMs=round((time.time()-self.last_received)*1000) if self.last_received else None,medianTradeAgeMs=round(statistics.median(l)) if l else None,p95TradeAgeMs=round(l[min(len(l)-1,int(.95*len(l)))]) if l else None,error=self.error,depthStatus=self.depth_status,depthConnected=self.depth_connected,depthSubscriptions=len(self.depth_active),depthPrewarmed=len(self.prewarm),depthPackets=self.depth_packets,bseFullPackets=self.full_depth_packets,cachedNseBooks=sum(k[0]=='NSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),cachedBseBooks=sum(k[0]=='BSE_EQ' and 'bids' in v and 'asks' in v for k,v in self.books.items()),marketOpen=session_open(),lastRankingMs=self.publish_ms,cacheTimestamp=(self.cached or {}).get('data',{}).get('stockTimestamp'),cacheError=self.cache_error,bootstrapStatus=self.bootstrap_status,bootstrapRows=self.bootstrap_rows,recoveryStatus=self.recovery_status,recoveryChecks=self.recovery_checks,recoveryUpdates=self.recovery_updates,bookRecoveryChecks=self.book_recovery_checks,cachedRestBooks=len(self.rest_books),bookResubscriptions=self.book_resubscriptions)
     def depth_targets(self, refresh=False):
         """Prioritize opened stocks, with optional prewarming for movers."""
@@ -909,12 +936,15 @@ class Live:
             self.wanted={k:t for k,t in self.wanted.items() if now-t<30}
             if refresh and self.depth_prewarm_per_side:
                 data=self.data or {};self.prewarm=[]
-                for field in ('advances','declines'):
-                    rows=[r for r in data.get(field,[]) if r.get('exchangeSegment')=='NSE_EQ']
-                    metric=self.depth_sort
-                    if metric!='pct':rows=sorted(rows,key=lambda r:r.get(metric) or 0,reverse=True)
-                    keys=[(r['exchangeSegment'],r['securityId']) for r in rows]
-                    self.prewarm.extend(keys[:self.depth_prewarm_per_side])
+                groups = [[r for r in data.get(field, []) if r.get('exchangeSegment') == 'NSE_EQ']
+                          for field in ('advances', 'declines')]
+                if self.depth_sort == 'displacement':
+                    network = groups[0] + groups[1] + data.get('otherStocks', [])
+                    groups = displacement_leaders(network, self.depth_prewarm_per_side)
+                elif self.depth_sort != 'pct':
+                    groups = [sorted(rows, key=lambda r: r.get(self.depth_sort) or 0, reverse=True) for rows in groups]
+                for rows in groups:
+                    self.prewarm.extend((r['exchangeSegment'], r['securityId']) for r in rows[:self.depth_prewarm_per_side])
             priority=sorted(self.wanted,key=self.wanted.get,reverse=True)
             return set(list(dict.fromkeys(priority+self.prewarm))[:50])
 
@@ -1216,6 +1246,47 @@ class Live:
             self.history_pending.pop(key)
             pending.set_result(result)
         return result
+
+    def adr_loop(self):
+        while not self.stop.is_set():
+            with self.lock:
+                day = self.day
+            if day is not None:
+                self.refresh_adr(day)
+            if self.stop.wait(60 if day is not None else 1):
+                return
+
+    def refresh_adr(self, day):
+        with self.lock:
+            if day != self.day:
+                return
+            if self.adr_day != day:
+                self.adr_day = day
+                self.adr_cache = {}
+            keys = [key for key in self.master if key[0] == 'NSE_EQ' and key not in self.adr_cache]
+
+        failures = 0
+        for segment, sid in keys:
+            with self.lock:
+                if self.stop.is_set() or day != self.day:
+                    return
+            try:
+                candles = self.history_request('historical', dict(
+                    securityId=str(sid), exchangeSegment=segment, instrument='EQUITY', expiryCode=0, oi=False,
+                    fromDate=str(day - timedelta(days=90)), toDate=str(day),
+                ))
+                baseline = daily_range(candles, day)
+            except (KeyError, TypeError, ValueError, OSError, HTTPReadError, OverflowError):
+                failures += 1
+                if failures == 3:
+                    return
+                continue
+            failures = 0
+            with self.lock:
+                if day != self.day:
+                    return
+                self.adr_cache[segment, sid] = baseline
+                self.mark_quote_changed()
 
     def history_request(self, endpoint, payload):
         def request(credentials):

@@ -51,12 +51,19 @@ export function smoothPath(points) {
   return path;
 }
 
-// Split by signed session change first, then apply the chosen ranking metric.
+// Displacement follows the session open. Other rankings use the previous close.
 export function rankMovers(rows, side, limit = 18, metric = 'pct') {
+  const tie = (a, b) => String(a.symbol).localeCompare(String(b.symbol)) || String(a.id).localeCompare(String(b.id));
+  if (metric === 'displacement') {
+    return rows.filter(row => Number.isFinite(row.fromOpen) && Number.isFinite(row.displacement)
+      && (side === 'up' ? row.fromOpen > 0 : row.fromOpen <= 0))
+      .sort((a, b) => (side === 'up' ? b.displacement - a.displacement : a.displacement - b.displacement) || tie(a, b))
+      .slice(0, limit);
+  }
   const change = (a,b) => side === 'up' ? b.pct-a.pct : a.pct-b.pct;
   const direction = { up: 1, down: -1, flat: 0 }[side];
   return rows.filter(r => Math.sign(r.pct) === direction && Number.isFinite(r.pct) && (metric === 'pct' || Number.isFinite(r[metric])))
-    .sort((a,b) => (metric === 'pct' ? change(a,b) : b[metric]-a[metric]) || change(a,b) || String(a.symbol).localeCompare(String(b.symbol)) || String(a.id).localeCompare(String(b.id)))
+    .sort((a,b) => (metric === 'pct' ? change(a,b) : b[metric]-a[metric]) || change(a,b) || tie(a,b))
     .slice(0,limit);
 }
 

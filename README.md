@@ -81,7 +81,7 @@ Open http://127.0.0.1:5173. The backend listens on 127.0.0.1:3000. `python check
 
 ## Order-block chart
 
-The stock detail shows one interactive chart with 1m, 5m, 15m, 1H, and 1D candles. **Order blocks** overlays zones calculated from completed candles in the selected timeframe. Hover or tap for the candle's time in IST and OHLC prices. Use **Load older candles** to browse earlier pages.
+The stock detail shows one interactive chart with 1m, 5m, 15m, 1H, and 1D candles. **Order blocks** overlays zones calculated from completed candles in the selected timeframe. The crosshair shows the time in IST. Use **Load older candles** to browse earlier pages.
 
 - After at least five baseline candles, a directionally aligned close through the most recent confirmed swing high or low can establish a zone. The full range of the last opposite candle within the preceding three candles is the zone. The move must leave a three-candle fair value gap or close away from the zone by at least the recent average candle range. A break through a wick alone does not qualify.
 - The first later candle that trades into the zone and closes back on the breakout side records a retest. A close through the far edge invalidates the zone. A missing intraday candle resets the active structure, while complete sessions can carry zones across ordinary closures.

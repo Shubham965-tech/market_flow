@@ -21,9 +21,6 @@ const up = '#37dbad', down = '#ff688e';
 function Candles({ candles, blocks, symbol, interval, formatPrice, livePrice }) {
   const container = useRef(null);
   const plot = useRef(null);
-  const [hover, setHover] = useState(null);
-  const byTime = useMemo(() => new Map(candles.map(bar => [bar.time, bar])), [candles]);
-  const candle = byTime.get(hover) ?? candles.at(-1);
 
   useEffect(() => {
     const chart = createChart(container.current, {
@@ -55,9 +52,6 @@ function Candles({ candles, blocks, symbol, interval, formatPrice, livePrice }) 
     series.attachPrimitive(zones);
     const quote = series.createPriceLine({ price: 0, color: '#57d9ec', lineStyle: LineStyle.Dotted,
       lineVisible: false, axisLabelVisible: false });
-    const inspect = event => setHover(typeof event.time === 'number' && event.seriesData.has(series) ? event.time : null);
-    chart.subscribeCrosshairMove(inspect);
-    chart.subscribeClick(inspect);
     plot.current = { chart, series, volume, zones, quote, first: null, count: 0 };
     return () => {
       chart.remove();
@@ -99,18 +93,8 @@ function Candles({ candles, blocks, symbol, interval, formatPrice, livePrice }) 
   }, [livePrice, interval, formatPrice]);
 
   return (
-    <>
-      <div className="historical-readout" data-inspecting={byTime.has(hover)}>
-        <time dateTime={new Date(candle.time * 1000).toISOString()}>{stampLabel(candle.time)}</time>
-        <dl aria-label="Candle prices">
-          {[['Open', candle.open], ['High', candle.high], ['Low', candle.low], ['Close', candle.close]].map(([label, value]) => (
-            <div key={label}><dt>{label}</dt><dd>₹{formatPrice(value)}</dd></div>
-          ))}
-        </dl>
-      </div>
-      <div className="historical-plot" ref={container} role="img" aria-label={`${symbol} ${interval} candlesticks`}
-        data-order-blocks={blocks.length} />
-    </>
+    <div className="historical-plot" ref={container} role="img" aria-label={`${symbol} ${interval} candlesticks`}
+      data-order-blocks={blocks.length} />
   );
 }
 

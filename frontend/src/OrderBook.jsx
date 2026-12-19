@@ -11,8 +11,8 @@ export function OrderBook({row,book}){
   const pct=x=>x==null?'—':`${x.toFixed(2)}%`;
   const status=({delayed:'Delayed',quiet:'Unchanged',closed:'Market closed',waiting:'Connecting',unavailable:'Unavailable'})[book?.status];
   return <section className="depth-panel">
-    <div className="depth-heading"><h2>Order book</h2>{status&&<span title={book?.reason}>{status}</span>}</div>
-    {!eligible?<p className="depth-empty">Order book unavailable</p>:!complete?<p className="depth-empty" title={book?.reason}>{book?.status==='closed'?'No saved order book':book?.status==='unavailable'?'Order book unavailable':'Waiting for orders…'}</p>:<>
+    <div className="depth-heading"><h2>Market Depth</h2>{status&&<span title={book?.reason}>{status}</span>}</div>
+    {!eligible?<p className="depth-empty">Market depth unavailable</p>:!complete?<p className="depth-empty" title={book?.reason}>{book?.status==='closed'?'No saved market depth data':book?.status==='unavailable'?'Market depth unavailable':'Waiting for orders…'}</p>:<>
       <div className="depth-meta"><div><small>Spread</small><b>{book.spread==null?'—':`₹${fmt(book.spread)}`}</b></div><div title={`(Buy quantity − sell quantity) / combined quantity · ${basis}`}><small>Imbalance</small><b>{book.spread==null&&bids.length&&asks.length?'—':imbalance==null?'—':imbalance.toFixed(3)}</b></div></div>
       <div className="depth-ratio" title={basis}>
         <div className="depth-ratio-labels"><div><small>Buy quantity</small><b className="up">{pct(buyPct)}</b></div><div><small>Sell quantity</small><b className="down">{pct(sellPct)}</b></div></div>

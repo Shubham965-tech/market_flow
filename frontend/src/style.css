@@ -231,3 +231,35 @@
 .stock-directory li span { font-size: 11px; }
 .stock-profile { color: #d8d0dc; font-size: 13px; line-height: 1.5; }
 .stock-exchange-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+
+.flow-svg .up{--flow-color:#e34b97;--flow-highlight:#ff9bd2}
+.flow-svg .down{--flow-color:#a381e1;--flow-highlight:#d9baff}
+.flow-legend,.flow-caption{pointer-events:none}
+.flow-trace,.flow-stock-pulse,.flow-highlight path{fill:none;stroke:var(--flow-color);pointer-events:none}
+.flow-stock .flow-trace{opacity:.45}
+.flow-stock-pulse{opacity:.85}
+.flow-stock .flow-hit{fill:none;stroke:transparent;stroke-width:9;vector-effect:non-scaling-stroke;pointer-events:stroke;cursor:pointer}
+.flow[data-flow-active] .flow-stock .flow-trace{opacity:.18}
+.flow[data-flow-active] .flow-stock-pulse{opacity:.12}
+.flow-highlight{pointer-events:none;fill:var(--flow-highlight)}
+.flow-highlight .flow-halo{stroke-width:6;stroke-opacity:.4;vector-effect:non-scaling-stroke}
+.flow-highlight .flow-highlight-line{stroke:var(--flow-highlight);stroke-width:2.4;vector-effect:non-scaling-stroke}
+.flow-stock:focus-visible{outline:none}
+.flow-stock:focus-visible .flow-trace{opacity:1;stroke:var(--flow-highlight);stroke-width:2}
+.flow-tooltip{
+  position:absolute;z-index:2;pointer-events:none;width:min(212px,calc(100% - 16px));
+  left:clamp(8px,var(--tip-left),max(8px,calc(100% - 220px)));
+  top:clamp(8px,var(--tip-top),max(8px,calc(100% - 156px)));
+  display:grid;gap:5px;padding:9px 10px;border:1px solid #62526f;border-radius:9px;
+  background:#19151f;color:#f0e8f5;box-shadow:0 8px 20px #0009;font-size:11px;font-variant-numeric:tabular-nums;
+}
+.flow-tooltip-title,.flow-tooltip-quote{display:flex;align-items:baseline;justify-content:space-between;gap:5px;flex-wrap:wrap}
+.flow-tooltip-title strong{font-size:13px;overflow-wrap:anywhere}
+.flow-tooltip-title span,.flow-tooltip-quote span{color:rgb(var(--rgb));white-space:nowrap}
+.flow-tooltip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.flow-tooltip dl{margin:0;padding-top:5px;border-top:1px solid #3f3549;display:grid;grid-template-columns:1fr auto;gap:3px 8px}
+.flow-tooltip dt,.flow-tooltip-name{color:#ada2b7}
+.flow-tooltip dd{margin:0;text-align:right}
+.groups[data-flow-active] .stock:not([data-flow-highlighted]){opacity:.44}
+.groups .stock[data-flow-highlighted]{border-color:rgb(var(--rgb));box-shadow:0 0 14px rgba(var(--rgb),.35)}
+@media(prefers-reduced-motion:reduce){.flow-stock-pulse{display:none}}

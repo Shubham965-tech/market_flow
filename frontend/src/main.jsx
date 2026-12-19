@@ -8,6 +8,7 @@ import { applyMarketFrame, applyStockFrame } from './market-state.js';
 import { CompanyInfo } from './CompanyInfo.jsx';
 import { StockDirectory } from './StockDirectory.jsx';
 import { AnalyticsSidebar } from './AnalyticsSidebar.jsx';
+import { Flow } from './Flow.jsx';
 import logoUrl from './assets/profnitt-logo.webp';
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
@@ -116,76 +117,6 @@ export const Chart = React.memo(function Chart({ row, big = false }) {
   && prev.row?.history === next.row?.history
   && (!next.big || Math.sign(prev.row?.pct || 0) === Math.sign(next.row?.pct || 0)));
 
-const Flow = React.memo(function Flow({ active, positive, negative, reduced }) {
-  const topPaths = useMemo(() => Array.from({ length: 88 }, (_, j) => {
-    const target = 48 + j * 2.95;
-    const y = 300 + Math.sin(j * 9.5) * 5;
-    const c1 = 44 + (j * 67 % 150);
-    const c2 = 166 + (j * 31 % 86);
-    return {
-      d: `M 2 ${y} C ${c1} ${y - 154}, ${c2} ${target}, 265 ${target} L 318 ${target} C 344 ${target}, 355 ${target}, 390 ${46 + (j % 18) * 13}`,
-      j,
-    };
-  }), []);
-
-  return (
-    <div className="flow">
-      <div className="flow-legend"><span><i /> BULLISH FLOW</span><span><i /> BEARISH FLOW</span></div>
-      <svg className="flow-svg" viewBox="0 0 394 600" preserveAspectRatio="none" aria-label="Decorative visualization of advancing and declining stocks">
-        <defs>
-          <linearGradient id="pink"><stop stopColor="#e34b97" /><stop offset=".7" stopColor="#e34b97" /><stop offset="1" stopColor="#ff7cca" /></linearGradient>
-          <linearGradient id="purple"><stop stopColor="#7854bd" /><stop offset=".7" stopColor="#9667d8" /><stop offset="1" stopColor="#d199ff" /></linearGradient>
-          <filter id="glow"><feGaussianBlur stdDeviation="3" /></filter>
-          <pattern id="dots" width="14" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".65" fill="#786578" opacity=".27" /></pattern>
-        </defs>
-        <rect width="394" height="600" fill="url(#dots)" />
-        <path d="M0 25 H238 L265 50 M265 50 V566 M318 50 V566 M2 300 H394" stroke="#85718d" strokeWidth=".7" fill="none" strokeDasharray="2 3" opacity=".55" />
-        {topPaths.map(({ d, j }, i) => (
-          <path
-            key={`up-${i}`}
-            d={d}
-            stroke="url(#pink)"
-            strokeWidth={j % 11 === 0 ? 1.05 : 0.53}
-            opacity={active ? (positive > 0 ? 0.16 + (j % 7) * 0.065 : 0.025) : 0.035}
-            fill="none"
-          />
-        ))}
-        <g transform="translate(0,600) scale(1,-1)">
-          {topPaths.map(({ d, j }, i) => (
-            <path
-              key={`down-${i}`}
-              d={d}
-              stroke="url(#purple)"
-              strokeWidth={j % 11 === 0 ? 1.05 : 0.53}
-              opacity={active ? (negative > 0 ? 0.16 + (j % 7) * 0.065 : 0.025) : 0.035}
-              fill="none"
-            />
-          ))}
-        </g>
-        {active && !reduced && topPaths.filter(p => p.j % 8 === 0).map((p, i) => (
-          <path key={`pulse-up-${i}`} d={p.d} stroke="#ff8bc8" strokeWidth="1.1" strokeDasharray="4 220" fill="none" className="flow-pulse" style={{ animationDelay: `-${i * 0.67}s` }} opacity=".85" />
-        ))}
-        {active && !reduced && topPaths.filter(p => p.j % 8 === 0).map((p, i) => (
-          <path key={`pulse-down-${i}`} d={p.d} transform="translate(0,600) scale(1,-1)" stroke="#cf91ff" strokeWidth="1.1" strokeDasharray="4 220" fill="none" className="flow-pulse" style={{ animationDelay: `-${i * 0.67}s` }} opacity=".85" />
-        ))}
-        {[50, 300, 566].map((y, i) => (
-          <g key={y} fill={i === 1 ? '#efe6ff' : i === 0 ? '#ff63b2' : '#bc79ff'}>
-            <circle cx="265" cy={y} r="5" filter="url(#glow)" />
-            <circle cx="265" cy={y} r="2.2" />
-            <circle cx="318" cy={y} r="2" />
-          </g>
-        ))}
-        <circle cx="2" cy="300" r="13" fill="#fda6ff" filter="url(#glow)" opacity=".9" />
-        <circle cx="2" cy="300" r="3.5" fill="white" />
-        {Array.from({ length: 60 }, (_, i) => (
-          <circle key={i} cx={8 + i * 3.9} cy={25 + Math.sin(i * 7.61) * (2 + i / 6)} r={i % 3 === 0 ? 1.5 : 0.7} fill={i % 4 === 0 ? '#b34bff' : '#ff4a9b'} opacity={active ? 0.55 : 0.08} />
-        ))}
-      </svg>
-      <div className="flow-caption">MARKET FLOW</div>
-    </div>
-  );
-});
-
 function StatusDot({ status }) {
   const cls = status === 'connected' ? 'connected' : status === 'closed' ? 'closed' : status === 'sample' ? 'sample' : status === 'partial' ? 'partial' : 'offline';
   const label = {
@@ -198,7 +129,7 @@ function StatusDot({ status }) {
   return <div className={`connection dot-only ${cls}`} title={label} aria-label={label}><i /></div>;
 }
 
-const Card = React.memo(function Card({ row, i, side, onClick }) {
+const Card = React.memo(function Card({ row, i, side, onClick, highlighted }) {
   const quoteTime = row?.timestamp && (row.priceSource === 'dailyClose'
     ? `Daily close ${date(row.timestamp)}`
     : `Last trade ${time(row.timestamp)} IST`);
@@ -207,6 +138,7 @@ const Card = React.memo(function Card({ row, i, side, onClick }) {
       <button
         type="button"
         className={`stock ${side}`}
+        data-flow-highlighted={highlighted || undefined}
         onClick={() => row && onClick(row)}
         disabled={!row}
         title={row ? `${row.symbol} · ₹${money(row.price)}${quoteTime ? ` · ${quoteTime}` : ''}` : 'Awaiting market data'}
@@ -220,10 +152,10 @@ const Card = React.memo(function Card({ row, i, side, onClick }) {
   );
 });
 
-const Group = React.memo(function Group({ side, rows, onClick, sort }) {
+const Group = React.memo(function Group({ side, rows, onClick, sort, activeFlowId }) {
   return (
     <section className={`group ${side}`} aria-label={`${side==='up'?'Bullish':'Bearish'} stocks ranked by ${{pct:'percentage change',value:'traded value',volume:'volume'}[sort]}`}>
-      <div className="stock-grid">{Array.from({ length: 18 }, (_, i) => <Card key={rows[i]?.id || i} row={rows[i]} i={i} side={side} onClick={onClick} />)}</div>
+      <div className="stock-grid">{Array.from({ length: 18 }, (_, i) => <Card key={rows[i]?.id || i} row={rows[i]} i={i} side={side} onClick={onClick} highlighted={rows[i]?.id === activeFlowId} />)}</div>
     </section>
   );
 });
@@ -231,6 +163,7 @@ const Group = React.memo(function Group({ side, rows, onClick, sort }) {
 const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
   const [detail,setDetail]=useState(null);
   const [detailConnection,setDetailConnection]=useState('connecting');
+  const closeButton = useRef(null);
   useEffect(()=>{
     if (!initialRow.securityId) return;
     setDetail(null);
@@ -248,16 +181,21 @@ const Detail = React.memo(function Detail({ row: initialRow, onClose }) {
   const feedStatus=detailConnection==='open' && detail ? detail.status : 'stale';
   const book=detailConnection==='open'?detail?.book:detail?.book?{...detail.book,status:'delayed'}:{status:'waiting',reason:'Connecting…'};
   useEffect(() => {
+    const trigger = document.activeElement;
+    closeButton.current?.focus({ preventScroll: true });
     const key = e => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('keydown', key);
+      trigger?.focus({ preventScroll: true });
+    };
   }, [onClose]);
 
   const isHfcl = row.isin === 'INE548A01028';
   return (
     <div className="overlay" onClick={onClose}>
       <section role="dialog" aria-modal="true" aria-label={`${row.symbol} details`} className={`detail ${row.pct > 0 ? 'up' : 'down'}`} onClick={e => e.stopPropagation()}>
-        <button className="close" onClick={onClose} aria-label="Close stock details">×</button>
+        <button ref={closeButton} className="close" onClick={onClose} aria-label="Close stock details">×</button>
         <p className="eyebrow">{isHfcl ? 'HFCL Limited (Himachal Futuristic Communications Limited)' : row.name || 'Stock overview'}</p>
         {isHfcl && <p className="stock-profile">Telecom infrastructure and networking technology company based in Gurugram, India.</p>}
         <div className="ob-stock">
@@ -314,6 +252,11 @@ function App() {
   const [sort, setSort] = useState('pct');
   const [selected, setSelected] = useState(null);
   const [reduced, setReduced] = useState(false);
+  const [activeFlowId, setActiveFlowId] = useState(null);
+  const openFromFlow = useCallback(row => {
+    setActiveFlowId(null);
+    setSelected(row);
+  }, []);
   const streamRef=useRef(null);
   const rowsRef=useRef([]);
   const [transport,setTransport]=useState('connecting');
@@ -356,6 +299,7 @@ function App() {
   const up = useMemo(() => rankMovers(advances,'up',18,sort), [advances,sort]);
   const down = useMemo(() => rankMovers(declines,'down',18,sort), [declines,sort]);
 
+  const flowActive = activeFlowId != null && (up.some(row => row.id === activeFlowId) || down.some(row => row.id === activeFlowId));
   const total = breadth.Total || 0;
 
   return (
@@ -407,12 +351,13 @@ function App() {
           {response?.indicesError && <small className="sector-note">Sector data delayed</small>}
         </aside>
 
-        <Flow active={!!data} positive={breadth.Advances > 0} negative={breadth.Declines > 0} reduced={reduced} />
+        <Flow up={up} down={down} sort={sort} reduced={reduced} activeId={activeFlowId}
+          onHighlight={setActiveFlowId} onSelect={openFromFlow} formatPrice={money} formatPercent={percent} />
 
-        <div className="groups">
-          <Group side="up" rows={up} onClick={setSelected} sort={sort} />
+        <div className="groups" data-flow-active={flowActive || undefined}>
+          <Group side="up" rows={up} onClick={setSelected} sort={sort} activeFlowId={activeFlowId} />
           <div className="midline"><i /><span>MARKET PULSE</span><i /></div>
-          <Group side="down" rows={down} onClick={setSelected} sort={sort} />
+          <Group side="down" rows={down} onClick={setSelected} sort={sort} activeFlowId={activeFlowId} />
         </div>
 
         <AnalyticsSidebar rows={allRows} breadth={breadth} sectors={data?.sectors} benchmarks={data?.benchmarks} timestamp={data?.stockTimestamp || data?.timestamp} onSelect={setSelected} Chart={Chart} />

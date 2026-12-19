@@ -4,11 +4,12 @@ export const FLOW_WIDTH = 394;
 export const FLOW_HEIGHT = 600;
 
 const origin = FLOW_HEIGHT / 2;
-const startX = 2;
-const fanX = 265;
+const startX = 6;
+const weaveEnd = 374;
 const endX = 390;
-const spreadAtStart = .04;
-const sideName = { up: 'Bullish', down: 'Bearish', flat: 'Unchanged', pending: 'Awaiting quote' };
+const steps = 22;
+const stepWidth = (weaveEnd - startX) / steps;
+const sideName = { up: 'Bullish', down: 'Bearish', pending: 'Awaiting quote' };
 
 export function flowRankLabel({ side, rank }) {
   if (side === 'pending') return sideName[side];
@@ -16,9 +17,10 @@ export function flowRankLabel({ side, rank }) {
 }
 
 export function rankFlowStocks(rows, sort) {
-  const bySide = { up: [], down: [], flat: [], pending: [] };
+  const bySide = { up: [], down: [], pending: [] };
   for (const row of rows) {
-    const side = Number.isFinite(row.pct) ? row.pct > 0 ? 'up' : row.pct < 0 ? 'down' : 'flat' : 'pending';
+    if (row.pct === 0) continue;
+    const side = Number.isFinite(row.pct) ? row.pct > 0 ? 'up' : 'down' : 'pending';
     bySide[side].push(row);
   }
   const prepare = side => {
@@ -33,54 +35,102 @@ export function rankFlowStocks(rows, sort) {
   return {
     up: prepare('up'),
     down: prepare('down'),
-    neutral: [...prepare('flat'), ...bySide.pending.map(row => ({ row, side: 'pending', rank: null }))],
+    pending: bySide.pending.map(row => ({ row, side: 'pending', rank: null })),
   };
 }
 
-export function layoutFlow({ up, down, neutral }) {
-  const total = up.length + down.length + neutral.length;
-  const neutralHalf = neutral.length ? Math.max(23, Math.min(144, 260 * neutral.length / total)) : 12;
+const limit = (value, low, high) => Math.max(low, Math.min(high, value));
+const format = value => value.toFixed(2);
+
+function weaveCurve(id, y, quiet) {
+  let seed = 0;
+  for (const char of String(id)) seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const phase = random() * 2 * Math.PI;
+  const turns = 1.5 + random() * 2.2;
+  const offset = random() * 2 * Math.PI;
+  const points = Array.from({ length: steps }, (_, index) => {
+    const progress = index / steps;
+    const amplitude = (quiet ? 27 : 206) * (1 - progress) ** .58;
+    const bend = Math.sin(phase + progress * turns * 2 * Math.PI) * .62
+      + Math.sin(offset + progress * 39) * .23 + (random() - .5) * .29;
+    return Number(format(limit(origin + (y - origin) * (.3 + .7 * progress) + amplitude * bend, 25, 575)));
+  });
+  points.push(y);
+
+  // Uniform x control points let drawing and pointer selection use the same cubics.
+  const segments = [];
+  let path = `M ${startX} ${points[0]}`;
+  for (let index = 0; index < steps; index++) {
+    const a = points[index], b = points[index + 1];
+    const before = points[index - 1] ?? a, after = points[index + 2] ?? b;
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    const c = Number(format(limit(a + (b - before) / 6, lo, hi)));
+    const d = Number(format(limit(b - (after - a) / 6, lo, hi)));
+    const x = startX + index * stepWidth;
+    segments.push({ a, b, c, d });
+    path += ` C ${format(x + stepWidth / 3)} ${c}, ${format(x + 2 * stepWidth / 3)} ${d}, ${format(x + stepWidth)} ${format(b)}`;
+  }
+  return { segments, path: `${path} H ${endX}` };
+}
+
+export function layoutFlow({ up, down, pending }, cache = new Map()) {
+  const total = up.length + down.length + pending.length;
+  const pendingHalf = pending.length ? limit(260 * pending.length / total, 18, 144) : 12;
   const bands = [
-    { entries: up, first: 45, last: origin - neutralHalf - 9 },
-    { entries: neutral, first: origin - neutralHalf, last: origin + neutralHalf },
-    { entries: [...down].reverse(), first: origin + neutralHalf + 9, last: 555 },
+    { entries: up, first: 45, last: origin - pendingHalf - 9 },
+    { entries: pending, first: origin - pendingHalf, last: origin + pendingHalf },
+    { entries: [...down].reverse(), first: origin + pendingHalf + 9, last: 555 },
   ];
   const spacing = band => (band.last - band.first) / band.entries.length;
-  const zoomHeight = Math.ceil(FLOW_HEIGHT * 14 / Math.min(...bands.map(spacing)));
   const curves = bands.flatMap(band => band.entries.map((entry, index) => {
-    const y = band.first + (index + .5) * spacing(band);
-    const start = origin + (y - origin) * spreadAtStart;
-    return { ...entry, y, path: `M ${startX} ${start} C 90 ${start}, 145 ${y}, ${fanX} ${y} H ${endX}` };
+    const y = Number(format(band.first + (index + .5) * spacing(band)));
+    const quiet = entry.side === 'pending';
+    const old = cache.get(entry.row.id);
+    const geometry = old?.y === y && old.quiet === quiet ? old
+      : { y, quiet, ...weaveCurve(entry.row.id, y, quiet) };
+    cache.set(entry.row.id, geometry);
+    return { ...entry, ...geometry };
   }));
+  const liveIds = new Set(curves.map(curve => curve.row.id));
+  for (const id of cache.keys()) {
+    if (!liveIds.has(id)) cache.delete(id);
+  }
+  const smallestGap = curves.reduce((gap, curve, index) => index ? Math.min(gap, curve.y - curves[index - 1].y) : gap, Infinity);
+  const zoomHeight = Math.ceil(FLOW_HEIGHT * 14 / smallestGap);
   return { curves, zoomHeight };
 }
 
-// The fan uses identical x control points. Invert that cubic once, then
-// binary-search its ordered y positions for the stock nearest the pointer.
-export function nearestFlowCurve(curves, x, y, tolerance) {
-  if (!curves.length || x < startX || x > endX) return null;
-  let spread = 1;
-  if (x < fanX) {
-    let low = 0, high = 1;
-    for (let index = 0; index < 15; index++) {
-      const t = (low + high) / 2;
-      const u = 1 - t;
-      const projectedX = u ** 3 * startX + 3 * u ** 2 * t * 90 + 3 * u * t ** 2 * 145 + t ** 3 * fanX;
-      if (projectedX < x) low = t;
-      else high = t;
+function interpolationAt(x) {
+  const along = (x - startX) / stepWidth;
+  const index = Math.floor(along);
+  const t = along - index, u = 1 - t;
+  return { index, a: u ** 3, b: t ** 3, c: 3 * u ** 2 * t, d: 3 * u * t ** 2 };
+}
+
+function ordinate(curve, at) {
+  if (!at) return curve.y;
+  const point = curve.segments[at.index];
+  return point.a * at.a + point.b * at.b + point.c * at.c + point.d * at.d;
+}
+
+export function flowCurveY(curve, x) {
+  return ordinate(curve, x < weaveEnd ? interpolationAt(Math.max(startX, x)) : null);
+}
+
+export function nearestFlowCurve(curves, x, y, tolerance, preferredId) {
+  if (x < startX || x > endX) return null;
+  const at = x < weaveEnd ? interpolationAt(x) : null;
+  let closest = null, distance = tolerance;
+  for (const curve of curves) {
+    const gap = Math.abs(ordinate(curve, at) - y);
+    if (gap < distance || (gap === distance && (!closest || curve.row.id === preferredId))) {
+      closest = curve;
+      distance = gap;
     }
-    const t = (low + high) / 2;
-    spread = spreadAtStart + (1 - spreadAtStart) * t ** 2 * (3 - 2 * t);
   }
-  const endpoint = origin + (y - origin) / spread;
-  let low = 0, high = curves.length - 1;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if (curves[middle].y < endpoint) low = middle + 1;
-    else high = middle;
-  }
-  const above = curves[low - 1];
-  const below = curves[low];
-  const closest = above && endpoint - above.y <= below.y - endpoint ? above : below;
-  return Math.abs(closest.y - endpoint) * spread <= tolerance ? closest : null;
+  return closest;
 }

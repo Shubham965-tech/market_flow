@@ -1,5 +1,5 @@
 import React, { useId, useMemo, useRef, useState } from 'react';
-import { FLOW_HEIGHT, FLOW_WIDTH, flowRankLabel, layoutFlow, nearestFlowCurve } from './flow-layout.js';
+import { FLOW_HEIGHT, FLOW_WIDTH, flowCurveY, flowRankLabel, layoutFlow, nearestFlowCurve } from './flow-layout.js';
 
 const ranking = { pct: 'Change %', value: 'Traded value', volume: 'Volume' };
 
@@ -34,7 +34,7 @@ function FlowTooltip({ entry, sort, id, position, formatPrice, formatPercent }) 
 
 const FlowLines = React.memo(function FlowLines({ curves, reduced }) {
   return curves.map(({ row, path, side, rank }) => (
-    <g key={row.id} className={`flow-stock ${side}`} aria-hidden="true">
+    <g key={row.id} className={`flow-stock ${side}${rank != null && rank <= 18 ? ' flow-stock--leader' : ''}`} aria-hidden="true">
       <path className="flow-trace" d={path} data-stock-id={row.id} />
       {!reduced && (side === 'up' || side === 'down') && rank != null && rank <= 18 && rank % 4 === 1 && (
         <path className="flow-pulse flow-stock-pulse" d={path} pathLength={230} strokeDasharray="4 226"
@@ -53,13 +53,13 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
   const viewport = useRef(null);
   const svg = useRef(null);
   const lastInspected = useRef(null);
+  const geometryCache = useRef(new Map());
   const tooltipId = useId();
   const [position, setPosition] = useState({ x: 8, y: 8 });
   const [zoomed, setZoomed] = useState(false);
-  const { curves, zoomHeight } = useMemo(() => layoutFlow(groups), [groups]);
+  const { curves, zoomHeight } = useMemo(() => layoutFlow(groups, geometryCache.current), [groups]);
   const active = activeId == null ? null : curves.find(curve => curve.row.id === activeId);
-  const flat = groups.neutral.filter(entry => entry.side === 'flat').length;
-  const pending = groups.neutral.length - flat;
+  const pending = groups.pending.length;
 
   const highlight = (entry, clientX, clientY) => {
     if (entry?.row.id === activeId || (!entry && activeId == null)) return;
@@ -80,7 +80,7 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
     const scaleY = FLOW_HEIGHT / bounds.height;
     return nearestFlowCurve(curves,
       (event.clientX - bounds.left) * FLOW_WIDTH / bounds.width,
-      (event.clientY - bounds.top) * scaleY, 8 * scaleY);
+      (event.clientY - bounds.top) * scaleY, 8 * scaleY, activeId);
   };
 
   const inspect = index => {
@@ -88,12 +88,14 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
     if (!entry) return;
     const plot = svg.current.getBoundingClientRect();
     const area = viewport.current.getBoundingClientRect();
-    const y = plot.top + entry.y / FLOW_HEIGHT * plot.height;
+    const labelX = 382;
+    const labelY = flowCurveY(entry, labelX);
+    const y = plot.top + labelY / FLOW_HEIGHT * plot.height;
     if (y < area.top || y > area.bottom) {
       viewport.current.scrollTop += y - area.top - area.height / 2;
     }
     const bounds = svg.current.getBoundingClientRect();
-    highlight(entry, bounds.left + bounds.width * .65, bounds.top + entry.y / FLOW_HEIGHT * bounds.height);
+    highlight(entry, bounds.left + bounds.width * labelX / FLOW_WIDTH, bounds.top + labelY / FLOW_HEIGHT * bounds.height);
   };
 
   const navigate = event => {
@@ -118,7 +120,6 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
         <div className="flow-counts">
           <span className="up"><i /> Bullish <b>{groups.up.length}</b></span>
           <span className="down"><i /> Bearish <b>{groups.down.length}</b></span>
-          {flat > 0 && <span><i /> Unchanged <b>{flat}</b></span>}
           {pending > 0 && <span><i /> Awaiting quote <b>{pending}</b></span>}
         </div>
         {curves.length > 0 && <button type="button" className="flow-zoom" aria-pressed={zoomed} onClick={() => {
@@ -158,7 +159,7 @@ export const Flow = React.memo(function Flow({ groups, sort, reduced, activeId, 
             </pattern>
           </defs>
           <rect width={FLOW_WIDTH} height={FLOW_HEIGHT} fill="url(#flow-dots)" />
-          <path d="M0 25 H238 L265 50 M265 50 V566 M318 50 V566 M2 300 H394" stroke="#85718d" strokeWidth=".7"
+          <path d="M98 24 V576 M196 24 V576 M294 24 V576 M6 300 H390" stroke="#85718d" strokeWidth=".7"
             vectorEffect="non-scaling-stroke" fill="none" strokeDasharray="2 3" opacity=".55" />
           <FlowLines curves={curves} reduced={reduced} />
           {active && <g className={`flow-highlight ${active.side}`} aria-hidden="true">

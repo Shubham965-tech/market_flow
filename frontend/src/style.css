@@ -248,10 +248,10 @@
 .flow-viewport .flow-svg:focus-visible{outline:1px solid #f3a1db;outline-offset:-2px}
 .flow-svg .up{--flow-color:#e34b97;--flow-highlight:#ff9bd2}
 .flow-svg .down{--flow-color:#a381e1;--flow-highlight:#d9baff}
-.flow-svg .flat{--flow-color:#8f98aa;--flow-highlight:#e1e7f5}
 .flow-svg .pending{--flow-color:#7b7c86;--flow-highlight:#e2dfec}
 .flow-trace,.flow-stock-pulse,.flow-highlight path{fill:none;stroke:var(--flow-color);pointer-events:none}
-.flow-stock .flow-trace{opacity:.56;stroke-width:.58;vector-effect:non-scaling-stroke}
+.flow-stock .flow-trace{opacity:.36;stroke-width:.62;vector-effect:non-scaling-stroke}
+.flow-stock--leader .flow-trace{opacity:.74;stroke-width:.92}
 .flow-stock.pending .flow-trace{stroke-dasharray:2 3}
 .flow-viewport[data-flow-zoomed] .flow-trace{stroke-width:1}
 .flow-viewport[data-flow-zoomed] .flow-stock-pulse{display:none}

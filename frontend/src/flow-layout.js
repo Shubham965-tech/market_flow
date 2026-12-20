@@ -100,7 +100,7 @@ export function layoutFlow({ up, down, pending }, cache = new Map()) {
     if (!old || old.y !== y || old.first !== first || old.last !== last || old.quiet !== quiet) {
       const { phase, ...rest } = weaveCurve(entry.row.id, y, first, last, quiet);
       const sway = weaveCurve(entry.row.id, y, first, last, quiet, 1.05);
-      const duration = 5.4 + phase / Math.PI;
+      const duration = 11 + 2 * phase / Math.PI;
       geometry = { y, first, last, quiet, ...rest, sway, duration, offset: duration * phase / (2 * Math.PI) };
     }
     cache.set(entry.row.id, geometry);

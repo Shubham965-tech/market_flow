@@ -74,9 +74,10 @@ function FlowTooltip({ entry, id, position, formatPrice, formatPercent }) {
 }
 
 const curveId = (prefix, row) => `${prefix}-${row.id}`;
+const signalRanks = new Set([1, 6, 13]);
 
 const FlowLines = React.memo(function FlowLines({ curves, pathPrefix, reduced }) {
-  // Traces, pulses and highlights reuse one animated path per stock.
+  // Traces, signals and highlights reuse one animated path per stock.
   return <>
     <defs>
       {curves.map(({ row, path, sway, duration, offset }) => (
@@ -91,9 +92,14 @@ const FlowLines = React.memo(function FlowLines({ curves, pathPrefix, reduced })
       const href = `#${curveId(pathPrefix, row)}`;
       return <g key={row.id} className={`flow-stock ${side}${rank != null && rank <= 18 ? ' flow-stock--leader' : ''}`} aria-hidden="true">
         <use className="flow-trace" href={href} data-stock-id={row.id} />
-        {!reduced && (side === 'up' || side === 'down') && rank != null && rank <= 18 && rank % 4 === 1 && (
-          <use className="flow-pulse flow-stock-pulse" href={href} strokeDasharray="4 226"
-            style={{ animationDelay: `-${rank * .67}s` }} />
+        {!reduced && signalRanks.has(rank) && (
+          <g className="flow-signal" style={{
+            '--signal-duration': `${9 + rank * .13}s`,
+            '--signal-delay': `-${rank * .67 + (side === 'down' ? 3.5 : 0)}s`,
+          }}>
+            <use className="flow-signal-trail" href={href} />
+            <use className="flow-signal-core" href={href} />
+          </g>
         )}
       </g>;
     })}

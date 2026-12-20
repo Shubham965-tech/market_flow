@@ -71,7 +71,7 @@ export const Chart = React.memo(function Chart({ row, big = false }) {
   return <div className={`chart ${big ? 'big interactive-chart' : ''}`} data-price-tone={big ? priceTone : undefined}>
     <svg viewBox={`0 0 ${w} ${ht}`} preserveAspectRatio={big ? 'xMidYMid meet' : 'none'} role="img" aria-label={`Price history for ${row?.symbol||'stock'}${big?'. Hover, tap or use arrow keys to inspect recorded prices.':''}`}>
       <defs><linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop offset="0%" stopColor="currentColor" stopOpacity={big ? .26 : .32}/><stop offset="100%" stopColor="currentColor" stopOpacity=".025"/></linearGradient></defs>
-      {big && (hi===lo?[.5]:[0,.5,1]).map(n => <g key={n}><line x1={l} x2={w-r} y1={top+n*(ht-bottom-top)} y2={top+n*(ht-bottom-top)} stroke="currentColor" strokeOpacity=".15" strokeDasharray="3 4"/><text x={l-5} y={top+n*(ht-bottom-top)+3} textAnchor="end" fill="#98a4b5" fontSize="9">{money(hi-n*(hi-lo))}</text></g>)}
+      {big && (hi===lo?[.5]:[0,.5,1]).map(n => <g key={n}><line x1={l} x2={w-r} y1={top+n*(ht-bottom-top)} y2={top+n*(ht-bottom-top)} stroke="currentColor" strokeOpacity=".15" strokeDasharray="3 4"/><text x={l-5} y={top+n*(ht-bottom-top)+3} textAnchor="end" fill="var(--muted)" fontSize="9">{money(hi-n*(hi-lo))}</text></g>)}
       {points.length>1 && <>
         <path className="chart-price-area" d={area} fill={`url(#${fillId})`}/>
         <path className="chart-price-line" d={curve} fill="none" stroke="currentColor"
@@ -79,7 +79,7 @@ export const Chart = React.memo(function Chart({ row, big = false }) {
       </>}
       {big && <circle className="chart-price-halo" cx={last.x} cy={last.y} r="6.5" />}
       <circle className="chart-price-dot" cx={last.x} cy={last.y} r={big?3:2} fill="currentColor"/>
-      {big && <><text x={l} y={ht-5} fill="#98a4b5" fontSize="9">{time(points[0].t)}</text>{duration>0&&<text x={w-r} y={ht-5} fill="#98a4b5" fontSize="9" textAnchor="end">{time(points.at(-1).t)}</text>}</>}
+      {big && <><text x={l} y={ht-5} fill="var(--muted)" fontSize="9">{time(points[0].t)}</text>{duration>0&&<text x={w-r} y={ht-5} fill="var(--muted)" fontSize="9" textAnchor="end">{time(points.at(-1).t)}</text>}</>}
       {big && marker && cursor && <g className="chart-crosshair" pointerEvents="none">
         <line x1={marker.x} x2={marker.x} y1={top} y2={ht-bottom} stroke="#bcb5c5" strokeWidth=".9" strokeDasharray="3 3"/>
         <circle cx={marker.x} cy={marker.y} r="3.6" fill="currentColor" stroke="#151517" strokeWidth="1.4"/>

@@ -2,9 +2,9 @@ import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { FLOW_END_X, FLOW_HEIGHT, FLOW_ORIGIN_X, FLOW_ORIGIN_Y, FLOW_SIGNAL_PHASES, FLOW_WEAVE_END, FLOW_WIDTH, flowSignalPhases, flowSway } from './flow-layout.js';
 
 const palette = {
-  up: ['238,39,148', '255,107,190', '255,212,239'],
-  down: ['151,87,255', '195,142,255', '234,219,255'],
-  pending: ['123,124,134', '199,195,211', '226,223,236'],
+  up: ['252,37,153', '255,119,200', '255,225,245'],
+  down: ['158,89,255', '204,157,255', '240,226,255'],
+  pending: ['134,139,158', '205,209,227', '234,237,249'],
 };
 const color = (rgb, alpha = 1) => `rgba(${rgb},${alpha})`;
 const signalWidth = 76;

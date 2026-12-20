@@ -8,7 +8,7 @@ export const formatDisplacement = value => Number.isFinite(value) ? `${value > 0
 
 const weaveEnd = 374;
 const endX = 390;
-const steps = 22;
+const steps = 16;
 const stepWidth = (weaveEnd - FLOW_ORIGIN_X) / steps;
 const sideName = { up: 'Bullish', down: 'Bearish', pending: 'Awaiting quote' };
 
@@ -44,7 +44,7 @@ export function rankFlowStocks(rows, sort) {
 const limit = (value, low, high) => Math.max(low, Math.min(high, value));
 const format = value => value.toFixed(2);
 
-function weaveCurve(id, y, first, last, quiet) {
+function weaveCurve(id, y, first, last, quiet, phaseShift = 0) {
   let seed = 0;
   for (const char of String(id)) seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
   const random = () => {
@@ -57,8 +57,8 @@ function weaveCurve(id, y, first, last, quiet) {
   const points = Array.from({ length: steps }, (_, index) => {
     const progress = index / steps;
     const spread = Math.sin(progress * Math.PI / 2);
-    const bend = Math.sin(phase + progress * turns * 2 * Math.PI) * .62
-      + Math.sin(offset + progress * 39) * .23 + (random() - .5) * .29;
+    const bend = Math.sin(phase + progress * turns * 2 * Math.PI + phaseShift) * .62
+      + Math.sin(offset + progress * 39 - phaseShift * .5) * .23 + (random() - .5) * .29;
     const edge = bend < 0 ? first : last;
     const strength = Math.abs(bend) * (quiet ? .35 : .95) * (1 - progress) ** .62;
     const target = y + (edge - y) * strength;
@@ -79,7 +79,7 @@ function weaveCurve(id, y, first, last, quiet) {
     segments.push({ a, b, c, d });
     path += ` C ${format(x + stepWidth / 3)} ${c}, ${format(x + 2 * stepWidth / 3)} ${d}, ${format(x + stepWidth)} ${format(b)}`;
   }
-  return { segments, path: `${path} H ${endX}` };
+  return { segments, path: `${path} H ${endX}`, phase };
 }
 
 export function layoutFlow({ up, down, pending }, cache = new Map()) {
@@ -96,8 +96,13 @@ export function layoutFlow({ up, down, pending }, cache = new Map()) {
     const quiet = entry.side === 'pending';
     const old = cache.get(entry.row.id);
     const { first, last } = band;
-    const geometry = old?.y === y && old.first === first && old.last === last && old.quiet === quiet ? old
-      : { y, first, last, quiet, ...weaveCurve(entry.row.id, y, first, last, quiet) };
+    let geometry = old;
+    if (!old || old.y !== y || old.first !== first || old.last !== last || old.quiet !== quiet) {
+      const { phase, ...rest } = weaveCurve(entry.row.id, y, first, last, quiet);
+      const sway = weaveCurve(entry.row.id, y, first, last, quiet, 1.05);
+      const duration = 5.4 + phase / Math.PI;
+      geometry = { y, first, last, quiet, ...rest, sway, duration, offset: duration * phase / (2 * Math.PI) };
+    }
     cache.set(entry.row.id, geometry);
     return { ...entry, ...geometry };
   }));
@@ -115,22 +120,28 @@ function interpolationAt(x) {
   return { index, a: u ** 3, b: t ** 3, c: 3 * u ** 2 * t, d: 3 * u * t ** 2 };
 }
 
-function ordinate(curve, at) {
+function ordinate(curve, at, seconds) {
   if (!at) return curve.y;
-  const point = curve.segments[at.index];
-  return point.a * at.a + point.b * at.b + point.c * at.c + point.d * at.d;
+  const evaluate = ({ a, b, c, d }) => a * at.a + b * at.b + c * at.c + d * at.d;
+  const rest = evaluate(curve.segments[at.index]);
+  if (seconds == null) return rest;
+  const cycle = (seconds + curve.offset) % curve.duration / curve.duration;
+  const progress = 1 - Math.abs(2 * cycle - 1);
+  // Matches the SVG key spline with linear x and eased y.
+  const eased = progress * progress * (3 - 2 * progress);
+  return rest + (evaluate(curve.sway.segments[at.index]) - rest) * eased;
 }
 
-export function flowCurveY(curve, x) {
-  return ordinate(curve, x < weaveEnd ? interpolationAt(Math.max(FLOW_ORIGIN_X, x)) : null);
+export function flowCurveY(curve, x, seconds) {
+  return ordinate(curve, x < weaveEnd ? interpolationAt(Math.max(FLOW_ORIGIN_X, x)) : null, seconds);
 }
 
-export function nearestFlowCurve(curves, x, y, tolerance, preferredId) {
+export function nearestFlowCurve(curves, x, y, tolerance, preferredId, seconds) {
   if (x <= FLOW_ORIGIN_X || x > endX) return null;
   const at = x < weaveEnd ? interpolationAt(x) : null;
   let closest = null, distance = tolerance;
   for (const curve of curves) {
-    const gap = Math.abs(ordinate(curve, at) - y);
+    const gap = Math.abs(ordinate(curve, at, seconds) - y);
     if (gap < distance || (gap === distance && (!closest || curve.row.id === preferredId))) {
       closest = curve;
       distance = gap;

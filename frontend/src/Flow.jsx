@@ -1,4 +1,4 @@
-import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FLOW_HEIGHT, FLOW_ORIGIN_X, FLOW_ORIGIN_Y, FLOW_WIDTH, flowCurveY, flowRankLabel, formatDisplacement, layoutFlow, nearestFlowCurve } from './flow-layout.js';
 
@@ -73,20 +73,37 @@ function FlowTooltip({ entry, id, position, formatPrice, formatPercent }) {
   );
 }
 
-const FlowLines = React.memo(function FlowLines({ curves, reduced }) {
-  return curves.map(({ row, path, side, rank }) => (
-    <g key={row.id} className={`flow-stock ${side}${rank != null && rank <= 18 ? ' flow-stock--leader' : ''}`} aria-hidden="true">
-      <path className="flow-trace" d={path} data-stock-id={row.id} />
-      {!reduced && (side === 'up' || side === 'down') && rank != null && rank <= 18 && rank % 4 === 1 && (
-        <path className="flow-pulse flow-stock-pulse" d={path} pathLength={230} strokeDasharray="4 226"
-          style={{ animationDelay: `-${rank * .67}s` }} />
-      )}
-    </g>
-  ));
-}, (before, after) => before.reduced === after.reduced && before.curves.length === after.curves.length
+const curveId = (prefix, row) => `${prefix}-${row.id}`;
+
+const FlowLines = React.memo(function FlowLines({ curves, pathPrefix, reduced }) {
+  // Traces, pulses and highlights reuse one animated path per stock.
+  return <>
+    <defs>
+      {curves.map(({ row, path, sway, duration, offset }) => (
+        <path id={curveId(pathPrefix, row)} key={row.id} d={path} pathLength={230} vectorEffect="non-scaling-stroke">
+          {!reduced && <animate attributeName="d" values={`${path};${sway.path};${path}`}
+            begin={`-${offset}s`} dur={`${duration}s`} repeatCount="indefinite" calcMode="spline"
+            keyTimes="0;0.5;1" keySplines="0.333333 0 0.666667 1;0.333333 0 0.666667 1" />}
+        </path>
+      ))}
+    </defs>
+    {curves.map(({ row, side, rank }) => {
+      const href = `#${curveId(pathPrefix, row)}`;
+      return <g key={row.id} className={`flow-stock ${side}${rank != null && rank <= 18 ? ' flow-stock--leader' : ''}`} aria-hidden="true">
+        <use className="flow-trace" href={href} data-stock-id={row.id} />
+        {!reduced && (side === 'up' || side === 'down') && rank != null && rank <= 18 && rank % 4 === 1 && (
+          <use className="flow-pulse flow-stock-pulse" href={href} strokeDasharray="4 226"
+            style={{ animationDelay: `-${rank * .67}s` }} />
+        )}
+      </g>;
+    })}
+  </>;
+}, (before, after) => before.reduced === after.reduced && before.pathPrefix === after.pathPrefix
+  && before.curves.length === after.curves.length
   && before.curves.every((curve, index) => {
     const next = after.curves[index];
-    return curve.row.id === next.row.id && curve.path === next.path && curve.side === next.side && curve.rank === next.rank;
+    return curve.row.id === next.row.id && curve.path === next.path && curve.sway.path === next.sway.path
+      && curve.side === next.side && curve.rank === next.rank;
   }));
 
 export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHover, activeSector, onHighlight, onSelect, formatPrice, formatPercent }) {
@@ -94,6 +111,15 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
   const lastInspected = useRef(null);
   const geometryCache = useRef(new Map());
   const tooltipId = useId();
+  const [prefersReduced, setPrefersReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setPrefersReduced(media.matches);
+    media.addEventListener('change', update);
+    update();
+    return () => media.removeEventListener('change', update);
+  }, []);
+  const still = reduced || prefersReduced;
   const [position, setPosition] = useState({ x: 8, y: 8, follow: false });
   const curves = useMemo(() => layoutFlow(groups, geometryCache.current), [groups]);
   const active = activeId == null ? null : curves.find(curve => curve.row.id === activeId);
@@ -115,7 +141,8 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
     const scaleY = FLOW_HEIGHT / bounds.height;
     return nearestFlowCurve(curves,
       (event.clientX - bounds.left) * FLOW_WIDTH / bounds.width,
-      (event.clientY - bounds.top) * scaleY, 8 * scaleY, activeId);
+      (event.clientY - bounds.top) * scaleY, 8 * scaleY, activeId,
+      still ? null : svg.current.getCurrentTime());
   };
 
   const inspect = index => {
@@ -182,15 +209,15 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
           <path d="M98 24 V576 M196 24 V576 M294 24 V576" stroke="#85718d" strokeWidth=".7"
             vectorEffect="non-scaling-stroke" fill="none" strokeDasharray="2 3" opacity=".55" />
           <line className="flow-axis" x1={FLOW_ORIGIN_X} x2={FLOW_WIDTH} y1={FLOW_ORIGIN_Y} y2={FLOW_ORIGIN_Y} />
-          <FlowLines curves={curves} reduced={reduced} />
+          <FlowLines curves={curves} pathPrefix={tooltipId} reduced={still} />
           {activeSector && <g className="flow-sector" aria-hidden="true">
-            {curves.filter(curve => curve.row.sector === activeSector).map(({ row, path, side }) => (
-              <path key={row.id} className={side} d={path} data-stock-id={row.id} />
+            {curves.filter(curve => curve.row.sector === activeSector).map(({ row, side }) => (
+              <use key={row.id} className={side} href={`#${curveId(tooltipId, row)}`} data-stock-id={row.id} />
             ))}
           </g>}
           {highlighted && <g className={`flow-highlight ${highlighted.side}`} aria-hidden="true">
-            <path d={highlighted.path} className="flow-halo" />
-            <path d={highlighted.path} className="flow-highlight-line" />
+            <use href={`#${curveId(tooltipId, highlighted.row)}`} className="flow-halo" />
+            <use href={`#${curveId(tooltipId, highlighted.row)}`} className="flow-highlight-line" />
             <line x1="386" x2="390" y1={highlighted.y} y2={highlighted.y} stroke="currentColor"
               strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           </g>}

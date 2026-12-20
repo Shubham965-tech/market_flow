@@ -247,14 +247,14 @@
 .flow-svg .up{--flow-color:#e34b97;--flow-highlight:#ff9bd2}
 .flow-svg .down{--flow-color:#a381e1;--flow-highlight:#d9baff}
 .flow-svg .pending{--flow-color:#7b7c86;--flow-highlight:#e2dfec}
-.flow-trace,.flow-stock-pulse,.flow-highlight path{fill:none;stroke:var(--flow-color);pointer-events:none}
+.flow-trace,.flow-stock-pulse,.flow-highlight use{fill:none;stroke:var(--flow-color);pointer-events:none}
 .flow-stock .flow-trace{opacity:.36;stroke-width:.62;vector-effect:non-scaling-stroke}
 .flow-stock--leader .flow-trace{opacity:.74;stroke-width:.92}
 .flow-stock.pending .flow-trace{stroke-dasharray:2 3}
 .flow-stock-pulse{opacity:.85}
 .flow[data-flow-active] .flow-stock .flow-trace{opacity:.18}
 .flow[data-flow-active] .flow-stock-pulse{opacity:.12}
-.flow-sector path{fill:none;stroke:var(--flow-highlight);stroke-width:1.2;opacity:.82;vector-effect:non-scaling-stroke;pointer-events:none}
+.flow-sector use{fill:none;stroke:var(--flow-highlight);stroke-width:1.2;opacity:.82;vector-effect:non-scaling-stroke;pointer-events:none}
 .flow-sector .pending{stroke-dasharray:2 3}
 .sectors .section-title small{display:inline}
 .sectors .sector{border-radius:4px;padding-inline:5px}

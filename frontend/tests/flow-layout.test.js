@@ -75,3 +75,26 @@ test('displacement uses signed opening moves and ranks by the rounded score', ()
   const tied = rankFlowStocks([stock('ZETA', 6, 1.2, 5), stock('ALPHA', 1, 1.2, 0)], 'displacement');
   assert.deepEqual(tied.up.map(entry => entry.row.symbol), ['ALPHA', 'ZETA']);
 });
+
+test('animated curves keep their endpoints and support hit testing at the rendered position', () => {
+  const curves = layoutFlow(rankFlowStocks([
+    { id: 'up', symbol: 'UP', pct: 2 },
+    { id: 'down', symbol: 'DOWN', pct: -1 },
+  ], 'pct'));
+  for (const curve of curves) {
+    const restTime = curve.duration - curve.offset;
+    const swayTime = restTime + curve.duration / 2;
+    const x = 160;
+    const rest = flowCurveY(curve, x, restTime);
+    const sway = flowCurveY(curve, x, swayTime);
+    assert.equal(rest, flowCurveY(curve, x));
+    assert.ok(Math.abs(rest - sway) > 1);
+    for (const time of [restTime, swayTime, restTime + curve.duration / 4]) {
+      assert.equal(flowCurveY(curve, FLOW_ORIGIN_X, time), FLOW_ORIGIN_Y);
+      assert.equal(flowCurveY(curve, 390, time), curve.y);
+      const y = flowCurveY(curve, x, time);
+      assert.ok(curve.side === 'up' ? y < FLOW_ORIGIN_Y : y > FLOW_ORIGIN_Y);
+      assert.strictEqual(nearestFlowCurve(curves, x, y, .1, null, time), curve);
+    }
+  }
+});

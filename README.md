@@ -1,6 +1,6 @@
 # ProfNITT Market Flow V24 — Nifty 500, Dhan only
 
-Nifty 500 dashboard with live rankings, market depth, analytics and five-minute intraday order blocks. Only official Nifty 500 NSE equity constituents are eligible for the bullish/bearish lists, breadth and stock scanners. Benchmarks and sector indices remain as context; their index returns are not calculated from the restricted stock universe.
+Nifty 500 dashboard with live rankings, market depth, analytics and five-minute intraday order blocks. Only official Nifty 500 NSE equity constituents are eligible for the bullish/bearish lists, breadth and stock scanners. Sector momentum averages the daily percentage changes of quoted constituents in each sector. Benchmark returns come from their respective indices.
 
 ## Setup (Mac/Linux)
 

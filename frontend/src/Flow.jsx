@@ -89,7 +89,7 @@ const FlowLines = React.memo(function FlowLines({ curves, reduced }) {
     return curve.row.id === next.row.id && curve.path === next.path && curve.side === next.side && curve.rank === next.rank;
   }));
 
-export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHover, onHighlight, onSelect, formatPrice, formatPercent }) {
+export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHover, activeSector, onHighlight, onSelect, formatPrice, formatPercent }) {
   const svg = useRef(null);
   const lastInspected = useRef(null);
   const geometryCache = useRef(new Map());
@@ -98,7 +98,7 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
   const curves = useMemo(() => layoutFlow(groups, geometryCache.current), [groups]);
   const active = activeId == null ? null : curves.find(curve => curve.row.id === activeId);
   const fromGrid = gridHover ? curves.find(curve => curve.row.id === gridHover.id) : null;
-  const highlighted = fromGrid ?? active;
+  const highlighted = activeSector ? null : fromGrid ?? active;
   const pending = groups.pending.length;
 
   const highlight = (entry, x, y, follow) => {
@@ -144,7 +144,7 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
   };
 
   return (
-    <div className="flow" data-flow-active={Boolean(highlighted) || undefined}>
+    <div className="flow" data-flow-active={Boolean(highlighted || activeSector) || undefined}>
       <div className="flow-counts">
         <span className="up"><i /> Bullish <b>{groups.up.length}</b></span>
         <span className="down"><i /> Bearish <b>{groups.down.length}</b></span>
@@ -182,6 +182,11 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
           <path d="M98 24 V576 M196 24 V576 M294 24 V576 M6 300 H390" stroke="#85718d" strokeWidth=".7"
             vectorEffect="non-scaling-stroke" fill="none" strokeDasharray="2 3" opacity=".55" />
           <FlowLines curves={curves} reduced={reduced} />
+          {activeSector && <g className="flow-sector" aria-hidden="true">
+            {curves.filter(curve => curve.row.sector === activeSector).map(({ row, path, side }) => (
+              <path key={row.id} className={side} d={path} data-stock-id={row.id} />
+            ))}
+          </g>}
           {highlighted && <g className={`flow-highlight ${highlighted.side}`} aria-hidden="true">
             <path d={highlighted.path} className="flow-halo" />
             <path d={highlighted.path} className="flow-highlight-line" />

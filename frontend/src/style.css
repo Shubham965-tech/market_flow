@@ -137,8 +137,6 @@
 }
 .historical-footer:empty{display:none}
 .historical-footer button{margin-left:auto}
-.site-notices{padding:8px 2px 0;text-align:right;font-size:11px}
-.site-notices a{color:#b9adbe}
 .historical-empty{
   display:grid;place-items:center;min-height:145px;padding:12px;text-align:center;color:#adb6cc;
   background:#10121a;border:1px solid #303547;border-radius:7px;font-size:12px;
@@ -252,6 +250,13 @@
 .flow-stock-pulse{opacity:.85}
 .flow[data-flow-active] .flow-stock .flow-trace{opacity:.18}
 .flow[data-flow-active] .flow-stock-pulse{opacity:.12}
+.flow-sector path{fill:none;stroke:var(--flow-highlight);stroke-width:1.2;opacity:.82;vector-effect:non-scaling-stroke;pointer-events:none}
+.flow-sector .pending{stroke-dasharray:2 3}
+.sectors .section-title small{display:inline}
+.sectors .sector{border-radius:4px;padding-inline:5px}
+.sectors .sector[data-sector-highlighted]{background:#29232e;box-shadow:inset 0 0 0 1px #71617d}
+.sectors .sector:focus-visible{outline:1px solid #f3a1db;outline-offset:-1px}
+.sectors .sector-content b{white-space:normal;overflow-wrap:anywhere;line-height:1.16}
 .flow-highlight{pointer-events:none;color:var(--flow-highlight)}
 .flow-highlight .flow-halo{stroke-width:6;stroke-opacity:.4;vector-effect:non-scaling-stroke}
 .flow-highlight .flow-highlight-line{stroke:var(--flow-highlight);stroke-width:2.4;vector-effect:non-scaling-stroke}

@@ -1,11 +1,25 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {sortSectors, observedPoints, smoothPath} from '../src/chart-utils.js';
+import {sortSectors, summarizeSectors, observedPoints, smoothPath} from '../src/chart-utils.js';
 
 test('sectors descend from strongest to weakest, missing last; source unchanged',()=>{
  const rows=[{pct:-3},{pct:null},{pct:2},{pct:0},{pct:-1},{pct:4}];
  assert.deepEqual(sortSectors(rows).map(r=>r.pct),[4,2,0,-1,-3,null]);
  assert.equal(rows[0].pct,-3);
+});
+test('sector changes average quoted constituents, including flat stocks, and retain sectors awaiting quotes', () => {
+  assert.deepEqual(summarizeSectors([
+    {sector: 'Healthcare', pct: -2},
+    {sector: 'Textiles', pct: null},
+    {sector: 'Financial Services', pct: 6},
+    {sector: 'Financial Services', pct: 0},
+    {sector: 'Financial Services'},
+    {pct: 99},
+  ]), [
+    {name: 'Financial Services', count: 3, pct: 3},
+    {name: 'Healthcare', count: 1, pct: -2},
+    {name: 'Textiles', count: 1, pct: null},
+  ]);
 });
 test('timestamp deduplication, sorting, and bad data rejection',()=>{
  const t='2026-12-03T10:00:00+05:30', t2='2026-12-03T10:01:00+05:30';

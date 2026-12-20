@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
-import { sortSectors, observedPoints, smoothPath, nearestPointIndex } from './chart-utils.js';
+import { summarizeSectors, observedPoints, smoothPath, nearestPointIndex } from './chart-utils.js';
 import { OrderBook } from './OrderBook.jsx';
 import { connectStream } from './stream.js';
 import { applyMarketFrame, applyStockFrame } from './market-state.js';
@@ -24,30 +24,6 @@ const timeFormatter = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata
 const time = x => x ? timeFormatter.format(new Date(x)) : '—';
 const date = x => x ? new Date(x).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-
-const fallbackSectors = [
-  { name: 'BANKING', index: 'NIFTY BANK', icon: '▤', pct: null },
-  { name: 'IT', index: 'NIFTY IT', icon: '⌘', pct: null },
-  { name: 'AUTO', index: 'NIFTY AUTO', icon: '◈', pct: null },
-  { name: 'PHARMA', index: 'NIFTY PHARMA', icon: '✚', pct: null },
-  { name: 'FMCG', index: 'NIFTY FMCG', icon: '◇', pct: null },
-  { name: 'METAL', index: 'NIFTY METAL', icon: '⬡', pct: null },
-  { name: 'REALTY', index: 'NIFTY REALTY', icon: '▥', pct: null },
-  { name: 'ENERGY', index: 'NIFTY ENERGY', icon: 'ϟ', pct: null },
-  { name: 'MANUFACTURING', index: 'NIFTY INDIA MANUFACTURING', icon: '⚙', pct: null },
-  { name: 'CONSUMER DUR.', index: 'NIFTY CONSUMER DURABLES', icon: '▣', pct: null },
-  { name: 'MIDSMALL IT & TEL', index: 'NIFTY MIDSMALL IT & TELECOM', icon: '⌁', pct: null },
-  { name: 'PSU BANK', index: 'NIFTY PSU BANK', icon: '♙', pct: null },
-  { name: 'DEFENCE', index: 'NIFTY INDIA DEFENCE', icon: '✧', pct: null },
-  { name: 'OIL & GAS', index: 'NIFTY OIL & GAS', icon: 'ϟ', pct: null },
-  { name: 'CEMENT', index: 'NIFTY CEMENT', icon: '▧', pct: null },
-  { name: 'CHEMICALS', index: 'NIFTY CHEMICALS', icon: '⚗', pct: null },
-  { name: 'PRIVATE BANK', index: 'NIFTY PRIVATE BANK', icon: '▦', pct: null },
-  { name: 'INFRA', index: 'NIFTY INFRASTRUCTURE', icon: '▥', pct: null },
-  { name: 'MEDIA', index: 'NIFTY MEDIA', icon: '▣', pct: null },
-  { name: 'HEALTHCARE', index: 'NIFTY HEALTHCARE INDEX', icon: '✚', pct: null },
-  { name: 'FIN. SERVICES', index: 'NIFTY FINANCIAL SERVICES', icon: '◎', pct: null },
-];
 
 function Logo() {
   return <div className="logo"><img src={logoUrl} alt="ProfNITT Tools" /></div>;
@@ -158,12 +134,13 @@ const Card = React.memo(function Card({ row, i, side, onClick, onHover, highligh
   );
 });
 
-const Group = React.memo(function Group({ side, rows, onClick, onHover, activeFlowId }) {
+const Group = React.memo(function Group({ side, rows, onClick, onHover, activeFlowId, activeSector }) {
   return (
     <section className={`group ${side}`} aria-label={`${side === 'up' ? 'Bullish' : 'Bearish'} stocks`}>
       <div className="stock-grid">
         {Array.from({ length: MOVER_CARD_LIMIT }, (_, i) => <Card key={rows[i]?.id || i} row={rows[i]} i={i}
-          side={side} onClick={onClick} onHover={onHover} highlighted={rows[i]?.id === activeFlowId} />)}
+          side={side} onClick={onClick} onHover={onHover}
+          highlighted={activeSector ? rows[i]?.sector === activeSector : rows[i]?.id === activeFlowId} />)}
       </div>
     </section>
   );
@@ -262,6 +239,8 @@ function App() {
   const [reduced, setReduced] = useState(false);
   const [activeFlowId, setActiveFlowId] = useState(null);
   const [hoveredCard, setHoveredCard] = useState(null);
+  const [hoveredSector, setHoveredSector] = useState(null);
+  const clearSector = name => setHoveredSector(current => current === name ? null : current);
   const onCardHover = useCallback((id, position) => {
     setHoveredCard(current => position ? { id, position } : current?.id === id ? null : current);
   }, []);
@@ -297,10 +276,6 @@ function App() {
   },[]);
   useEffect(()=>{if(transport==='open')streamRef.current?.send('sort:displacement')},[transport]);
   const data = response?.data;
-  const sortedSectors = useMemo(() => {
-    const liveSectors = (data?.sectors || []).filter(s => Number.isFinite(s?.pct));
-    return sortSectors(liveSectors.length ? liveSectors : fallbackSectors.filter(s => Number.isFinite(s?.pct)));
-  }, [data?.sectors]);
   const breadth = data?.breadth?.Total ? data.breadth : {};
   const status = err ? 'offline' : response?.status || 'waiting';
   const advances = useMemo(() => data?.advances || [], [data?.advances]);
@@ -308,6 +283,7 @@ function App() {
   const allRows = useMemo(() => [...advances, ...declines], [advances, declines]);
   const networkRows = useMemo(() => [...allRows, ...(data?.otherStocks || [])], [allRows, data?.otherStocks]);
   rowsRef.current = networkRows;
+  const sortedSectors = useMemo(() => summarizeSectors(networkRows), [networkRows]);
   const groups = useMemo(() => rankFlowStocks(networkRows, 'displacement'), [networkRows]);
   const top = useMemo(() => Object.fromEntries(['up', 'down'].map(side => [
     side, groups[side].slice(0, MOVER_CARD_LIMIT).filter(entry => entry.rank != null).map(entry => entry.row),
@@ -322,7 +298,8 @@ function App() {
     }
   }, [hoveredCard, gridHover]);
   const highlightedId = gridHover?.id ?? activeFlowId;
-  const flowActive = inGrid(highlightedId);
+  const activeSector = !selected && sortedSectors.some(sector => sector.name === hoveredSector) ? hoveredSector : null;
+  const flowActive = Boolean(activeSector) || inGrid(highlightedId);
   const total = breadth.Total || 0;
 
   return (
@@ -359,34 +336,37 @@ function App() {
       )}
 
       <div className="workspace">
-        <aside className="sectors">
-          <div className="section-title">SECTOR MOMENTUM <small>INDEX %</small></div>
+        <aside className="sectors" aria-label="Sector momentum">
+          <div className="section-title">SECTOR MOMENTUM <small title="Average daily percent change of quoted constituents">AVG %</small></div>
           {sortedSectors.length ? sortedSectors.map(s => (
-            <div className={`sector ${s.pct == null ? 'unknown' : s.pct >= 0 ? 'up' : 'down'}`} key={s.name} title={`${s.index} · ${money(s.last)}`}>
-              <span className="sector-icon">{s.icon}</span>
+            <div className={`sector ${s.pct == null ? 'unknown' : s.pct >= 0 ? 'up' : 'down'}`} key={s.name}
+              title={`${s.name} · ${count(s.count)} ${s.count === 1 ? 'stock' : 'stocks'}`}
+              tabIndex={0} data-sector-highlighted={activeSector === s.name || undefined}
+              onPointerEnter={event => { if (event.pointerType !== 'touch') setHoveredSector(s.name); }}
+              onPointerLeave={() => clearSector(s.name)}
+              onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setHoveredSector(s.name); }}
+              onBlur={() => clearSector(s.name)}>
               <div className="sector-content">
                 <div><b>{s.name}</b><span>{percent(s.pct)}</span></div>
                 <div className="sector-track"><i style={{ width: s.pct == null ? '0%' : `${Math.min(100, Math.abs(s.pct) * 22)}%` }} /></div>
               </div>
             </div>
           )) : <small className="sector-note">Sector data unavailable</small>}
-          {response?.indicesError && <small className="sector-note">Sector data delayed</small>}
         </aside>
 
-        <Flow groups={groups} reduced={reduced} activeId={activeFlowId} gridHover={gridHover}
+        <Flow groups={groups} reduced={reduced} activeId={activeFlowId} gridHover={gridHover} activeSector={activeSector}
           onHighlight={setActiveFlowId} onSelect={openFromFlow} formatPrice={money} formatPercent={percent} />
 
         <div className="groups" data-flow-active={flowActive || undefined}>
-          <Group side="up" rows={up} onClick={setSelected} onHover={onCardHover} activeFlowId={highlightedId} />
+          <Group side="up" rows={up} onClick={setSelected} onHover={onCardHover} activeFlowId={highlightedId} activeSector={activeSector} />
           <div className="midline"><i /><span>MARKET PULSE</span><i /></div>
-          <Group side="down" rows={down} onClick={setSelected} onHover={onCardHover} activeFlowId={highlightedId} />
+          <Group side="down" rows={down} onClick={setSelected} onHover={onCardHover} activeFlowId={highlightedId} activeSector={activeSector} />
         </div>
 
-        <AnalyticsSidebar rows={allRows} breadth={breadth} sectors={data?.sectors} benchmarks={data?.benchmarks} timestamp={data?.stockTimestamp || data?.timestamp} onSelect={setSelected} Chart={Chart} />
+        <AnalyticsSidebar rows={allRows} breadth={breadth} sectors={sortedSectors} benchmarks={data?.benchmarks} timestamp={data?.stockTimestamp || data?.timestamp} onSelect={setSelected} Chart={Chart} />
       </div>
 
       {selected && <Detail key={selected.id} row={selected} onClose={closeDetail} />}
-      <footer className="site-notices"><a href="/software-notices.html">Software notices</a></footer>
     </main>
   );
 }

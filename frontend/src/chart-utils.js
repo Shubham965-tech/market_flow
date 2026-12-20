@@ -8,6 +8,23 @@ export function sortSectors(rows) {
   });
 }
 
+export function summarizeSectors(stocks) {
+  const sectors = new Map();
+  for (const { sector, pct } of stocks) {
+    if (!sector) continue;
+    if (!sectors.has(sector)) sectors.set(sector, { name: sector, count: 0, quoted: 0, changeSum: 0 });
+    const summary = sectors.get(sector);
+    summary.count++;
+    if (Number.isFinite(pct)) {
+      summary.quoted++;
+      summary.changeSum += pct;
+    }
+  }
+  return sortSectors([...sectors.values()].map(({ name, count, quoted, changeSum }) => ({
+    name, count, pct: quoted ? changeSum / quoted : null,
+  })));
+}
+
 export function observedPoints(history = []) {
   const unique = new Map();
   for (const p of history) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { flowCurveY, flowRankLabel, layoutFlow, nearestFlowCurve, rankFlowStocks } from '../src/flow-layout.js';
+import { FLOW_ORIGIN_X, FLOW_ORIGIN_Y, flowCurveY, flowRankLabel, layoutFlow, nearestFlowCurve, rankFlowStocks } from '../src/flow-layout.js';
 
 test('the full network ranks both directions and omits unchanged stocks and retains unquoted and missing-metric stocks', () => {
   const stocks = Array.from({ length: 500 }, (_, index) => ({
@@ -24,19 +24,32 @@ test('the full network ranks both directions and omits unchanged stocks and reta
   for (const curve of curves) {
     assert.strictEqual(nearestFlowCurve(curves, 380, curve.y, .1), curve);
     for (const x of [20, 126, 231, 340, 373.9]) {
-      assert.strictEqual(nearestFlowCurve(curves, x, flowCurveY(curve, x), .1), curve);
+      assert.strictEqual(nearestFlowCurve(curves, x, flowCurveY(curve, x), .1, curve.row.id), curve);
     }
   }
   assert.equal(nearestFlowCurve(curves, 380, 0, 7), null);
 });
 
-test('the woven paths cross without changing rank endpoint order or flickering on a tie', () => {
+test('bullish and bearish curves share an origin and weave only within their own side', () => {
   const stocks = Array.from({ length: 40 }, (_, i) => ({ id: i, symbol: `STOCK${i}`, pct: i < 20 ? i + 1 : -i }));
   const groups = rankFlowStocks(stocks, 'pct');
   const cache = new Map();
   const curves = layoutFlow(groups, cache);
-  assert.ok(curves.some((upper, i) => curves.slice(i + 1).some(lower =>
-    upper.side !== lower.side && flowCurveY(upper, 120) > flowCurveY(lower, 120))));
+  for (const curve of curves) {
+    assert.equal(flowCurveY(curve, FLOW_ORIGIN_X), FLOW_ORIGIN_Y);
+    for (const segment of curve.segments) {
+      for (const y of [segment.a, segment.b, segment.c, segment.d]) {
+        assert.ok(curve.side === 'up' ? y <= FLOW_ORIGIN_Y : y >= FLOW_ORIGIN_Y);
+      }
+    }
+    assert.ok(curve.side === 'up' ? flowCurveY(curve, 120) < FLOW_ORIGIN_Y : flowCurveY(curve, 120) > FLOW_ORIGIN_Y);
+  }
+  assert.equal(nearestFlowCurve(curves, FLOW_ORIGIN_X, FLOW_ORIGIN_Y, 8), null);
+  for (const side of ['up', 'down']) {
+    const fan = curves.filter(curve => curve.side === side);
+    assert.ok(fan.some((upper, i) => fan.slice(i + 1).some(lower =>
+      flowCurveY(upper, 120) > flowCurveY(lower, 120))));
+  }
   const repeated = layoutFlow(groups, cache);
   for (const [i, curve] of curves.entries()) {
     assert.equal(curve.path, repeated[i].path);

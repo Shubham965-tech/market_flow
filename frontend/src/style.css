@@ -240,6 +240,10 @@
 .flow-viewport{flex:1;min-height:0;overflow:hidden;border:1px solid #28232d;border-radius:7px}
 .flow-viewport .flow-svg{display:block;cursor:crosshair;overflow:hidden}
 .flow-viewport .flow-svg:focus-visible{outline:1px solid #f3a1db;outline-offset:-2px}
+.flow-axis{stroke:#84798f;stroke-opacity:.58;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none}
+.flow-origin{pointer-events:none}
+.flow-origin ellipse{fill:#e2c5f3;fill-opacity:.18}
+.flow-origin line{stroke:#f6dfff;stroke-width:4;stroke-linecap:round;vector-effect:non-scaling-stroke;filter:drop-shadow(0 0 4px #dca9fc)}
 .flow-svg .up{--flow-color:#e34b97;--flow-highlight:#ff9bd2}
 .flow-svg .down{--flow-color:#a381e1;--flow-highlight:#d9baff}
 .flow-svg .pending{--flow-color:#7b7c86;--flow-highlight:#e2dfec}

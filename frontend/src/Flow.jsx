@@ -1,6 +1,6 @@
 import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FLOW_HEIGHT, FLOW_WIDTH, flowCurveY, flowRankLabel, formatDisplacement, layoutFlow, nearestFlowCurve } from './flow-layout.js';
+import { FLOW_HEIGHT, FLOW_ORIGIN_X, FLOW_ORIGIN_Y, FLOW_WIDTH, flowCurveY, flowRankLabel, formatDisplacement, layoutFlow, nearestFlowCurve } from './flow-layout.js';
 
 function FlowTooltip({ entry, id, position, formatPrice, formatPercent }) {
   const { row, side } = entry;
@@ -179,8 +179,9 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
             </pattern>
           </defs>
           <rect width={FLOW_WIDTH} height={FLOW_HEIGHT} fill="url(#flow-dots)" />
-          <path d="M98 24 V576 M196 24 V576 M294 24 V576 M6 300 H390" stroke="#85718d" strokeWidth=".7"
+          <path d="M98 24 V576 M196 24 V576 M294 24 V576" stroke="#85718d" strokeWidth=".7"
             vectorEffect="non-scaling-stroke" fill="none" strokeDasharray="2 3" opacity=".55" />
+          <line className="flow-axis" x1={FLOW_ORIGIN_X} x2={FLOW_WIDTH} y1={FLOW_ORIGIN_Y} y2={FLOW_ORIGIN_Y} />
           <FlowLines curves={curves} reduced={reduced} />
           {activeSector && <g className="flow-sector" aria-hidden="true">
             {curves.filter(curve => curve.row.sector === activeSector).map(({ row, path, side }) => (
@@ -192,6 +193,10 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
             <path d={highlighted.path} className="flow-highlight-line" />
             <line x1="386" x2="390" y1={highlighted.y} y2={highlighted.y} stroke="currentColor"
               strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          </g>}
+          {curves.length > 0 && <g className="flow-origin" aria-hidden="true">
+            <ellipse cx={FLOW_ORIGIN_X} cy={FLOW_ORIGIN_Y} rx="5" ry="3" />
+            <line x1={FLOW_ORIGIN_X} x2={FLOW_ORIGIN_X} y1={FLOW_ORIGIN_Y} y2={FLOW_ORIGIN_Y} />
           </g>}
         </svg>
         {highlighted && <FlowTooltip entry={highlighted} id={tooltipId} position={fromGrid ? gridHover.position : position}

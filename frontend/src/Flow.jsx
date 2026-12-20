@@ -132,7 +132,7 @@ const FlowLines = React.memo(function FlowLines({ curves, pathPrefix, reduced })
       && curve.side === next.side && curve.rank === next.rank;
   }));
 
-export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHover, activeSector, onHighlight, onSelect, formatPrice, formatPercent }) {
+export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHover, activeSector, sectorPinned, onHighlight, onSelect, formatPrice, formatPercent }) {
   const svg = useRef(null);
   const lastInspected = useRef(null);
   const geometryCache = useRef(new Map());
@@ -148,9 +148,11 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
   const still = reduced || prefersReduced;
   const [position, setPosition] = useState({ x: 8, y: 8, follow: false });
   const curves = useMemo(() => layoutFlow(groups, geometryCache.current), [groups]);
-  const active = activeId == null ? null : curves.find(curve => curve.row.id === activeId);
-  const fromGrid = gridHover ? curves.find(curve => curve.row.id === gridHover.id) : null;
-  const highlighted = activeSector ? null : fromGrid ?? active;
+  const sectorCurves = useMemo(() => activeSector ? curves.filter(curve => curve.row.sector === activeSector) : [], [curves, activeSector]);
+  const inspectable = sectorPinned ? sectorCurves : curves;
+  const active = activeId == null ? null : inspectable.find(curve => curve.row.id === activeId);
+  const fromGrid = gridHover ? inspectable.find(curve => curve.row.id === gridHover.id) : null;
+  const highlighted = activeSector && !sectorPinned ? null : fromGrid ?? active;
   const pending = groups.pending.length;
 
   const highlight = (entry, x, y, follow) => {
@@ -165,14 +167,14 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
   const pointedCurve = event => {
     const bounds = svg.current.getBoundingClientRect();
     const scaleY = FLOW_HEIGHT / bounds.height;
-    return nearestFlowCurve(curves,
+    return nearestFlowCurve(inspectable,
       (event.clientX - bounds.left) * FLOW_WIDTH / bounds.width,
       (event.clientY - bounds.top) * scaleY, 8 * scaleY, activeId,
       still ? null : svg.current.getCurrentTime());
   };
 
   const inspect = index => {
-    const entry = curves[index];
+    const entry = inspectable[index];
     if (!entry) return;
     const labelX = 382;
     const labelY = flowCurveY(entry, labelX);
@@ -181,7 +183,7 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
   };
 
   const navigate = event => {
-    const current = active ? curves.indexOf(active) : -1;
+    const current = active ? inspectable.indexOf(active) : -1;
     if (event.key === 'Escape') {
       onHighlight(null);
     } else if ((event.key === 'Enter' || event.key === ' ') && active) {
@@ -189,7 +191,7 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
       onSelect(active.row);
     } else if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
-      const last = curves.length - 1;
+      const last = inspectable.length - 1;
       const index = event.key === 'Home' ? 0 : event.key === 'End' ? last
         : Math.max(0, Math.min(last, current + (event.key === 'ArrowUp' ? -1 : 1)));
       inspect(index);
@@ -206,7 +208,7 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
       <div className="flow-viewport">
         <svg ref={svg} className="flow-svg" viewBox={`0 0 ${FLOW_WIDTH} ${FLOW_HEIGHT}`} preserveAspectRatio="none"
           role="group" tabIndex={curves.length ? 0 : undefined}
-          aria-label={`Nifty 500 network, ${curves.length} stock curves. Use arrow keys to inspect and Enter to open a stock.`}
+          aria-label={`Nifty 500 network, ${curves.length} stock curves.${sectorPinned ? ` Inspecting ${activeSector}.` : ''} Use arrow keys to inspect and Enter to open a stock.`}
           aria-describedby={highlighted ? tooltipId : undefined}
           onPointerMove={event => {
             if (event.pointerType === 'touch') return;
@@ -222,7 +224,7 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
           }}
           onFocus={event => {
             if (event.currentTarget.matches(':focus-visible')) {
-              inspect(Math.max(0, curves.findIndex(curve => curve.row.id === lastInspected.current)));
+              inspect(Math.max(0, inspectable.findIndex(curve => curve.row.id === lastInspected.current)));
             }
           }}
           onBlur={() => onHighlight(null)} onKeyDown={navigate}>
@@ -237,7 +239,7 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
           <line className="flow-axis" x1={FLOW_ORIGIN_X} x2={FLOW_WIDTH} y1={FLOW_ORIGIN_Y} y2={FLOW_ORIGIN_Y} />
           <FlowLines curves={curves} pathPrefix={tooltipId} reduced={still} />
           {activeSector && <g className="flow-sector" aria-hidden="true">
-            {curves.filter(curve => curve.row.sector === activeSector).map(({ row, side }) => (
+            {sectorCurves.map(({ row, side }) => (
               <use key={row.id} className={side} href={`#${curveId(tooltipId, row)}`} data-stock-id={row.id} />
             ))}
           </g>}

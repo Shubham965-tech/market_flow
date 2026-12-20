@@ -240,7 +240,13 @@ function App() {
   const [activeFlowId, setActiveFlowId] = useState(null);
   const [hoveredCard, setHoveredCard] = useState(null);
   const [hoveredSector, setHoveredSector] = useState(null);
+  const [pinnedSector, setPinnedSector] = useState(null);
   const clearSector = name => setHoveredSector(current => current === name ? null : current);
+  const toggleSectorPin = name => {
+    setPinnedSector(current => current === name ? null : name);
+    setHoveredSector(null);
+    setActiveFlowId(null);
+  };
   const onCardHover = useCallback((id, position) => {
     setHoveredCard(current => position ? { id, position } : current?.id === id ? null : current);
   }, []);
@@ -298,12 +304,16 @@ function App() {
     }
   }, [hoveredCard, gridHover]);
   const highlightedId = gridHover?.id ?? activeFlowId;
-  const activeSector = !selected && sortedSectors.some(sector => sector.name === hoveredSector) ? hoveredSector : null;
+  const sectorName = pinnedSector ?? hoveredSector;
+  const activeSector = !selected && sortedSectors.some(sector => sector.name === sectorName) ? sectorName : null;
+  const sectorPinned = activeSector != null && activeSector === pinnedSector;
   const flowActive = Boolean(activeSector) || inGrid(highlightedId);
   const total = breadth.Total || 0;
 
   return (
-    <main className={reduced ? 'dashboard reduce' : 'dashboard'}>
+    <main className={reduced ? 'dashboard reduce' : 'dashboard'} onKeyDown={event => {
+      if (event.key === 'Escape' && pinnedSector && !selected) toggleSectorPin(pinnedSector);
+    }}>
       <header>
         <Logo />
         <div className="header-title"><span>TRADING & ANALYTICS TOOLS</span><h1>Market <em>Flow</em></h1></div>
@@ -339,22 +349,24 @@ function App() {
         <aside className="sectors" aria-label="Sector momentum">
           <div className="section-title">SECTOR MOMENTUM <small title="Average daily percent change of quoted constituents">AVG %</small></div>
           {sortedSectors.length ? sortedSectors.map(s => (
-            <div className={`sector ${s.pct == null ? 'unknown' : s.pct >= 0 ? 'up' : 'down'}`} key={s.name}
-              title={`${s.name} · ${count(s.count)} ${s.count === 1 ? 'stock' : 'stocks'}`}
-              tabIndex={0} data-sector-highlighted={activeSector === s.name || undefined}
+            <button type="button" className={`sector ${s.pct == null ? 'unknown' : s.pct >= 0 ? 'up' : 'down'}`} key={s.name}
+              title={`${s.name} · ${count(s.count)} ${s.count === 1 ? 'stock' : 'stocks'} · ${pinnedSector === s.name ? 'Click to unpin' : 'Click to pin'}`}
+              aria-label={s.name} aria-description={s.pct == null ? 'Average change unavailable' : `Average daily change ${percent(s.pct)}`}
+              aria-pressed={pinnedSector === s.name} data-sector-highlighted={activeSector === s.name || undefined}
+              onClick={() => toggleSectorPin(s.name)}
               onPointerEnter={event => { if (event.pointerType !== 'touch') setHoveredSector(s.name); }}
               onPointerLeave={() => clearSector(s.name)}
               onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setHoveredSector(s.name); }}
               onBlur={() => clearSector(s.name)}>
-              <div className="sector-content">
-                <div><b>{s.name}</b><span>{percent(s.pct)}</span></div>
-                <div className="sector-track"><i style={{ width: s.pct == null ? '0%' : `${Math.min(100, Math.abs(s.pct) * 22)}%` }} /></div>
-              </div>
-            </div>
+              <span className="sector-content">
+                <span className="sector-summary"><b>{s.name}</b><span aria-hidden="true">{percent(s.pct)}</span></span>
+                <span className="sector-track" aria-hidden="true"><i style={{ width: s.pct == null ? '0%' : `${Math.min(100, Math.abs(s.pct) * 22)}%` }} /></span>
+              </span>
+            </button>
           )) : <small className="sector-note">Sector data unavailable</small>}
         </aside>
 
-        <Flow groups={groups} reduced={reduced} activeId={activeFlowId} gridHover={gridHover} activeSector={activeSector}
+        <Flow groups={groups} reduced={reduced} activeId={activeFlowId} gridHover={gridHover} activeSector={activeSector} sectorPinned={sectorPinned}
           onHighlight={setActiveFlowId} onSelect={openFromFlow} formatPrice={money} formatPercent={percent} />
 
         <div className="groups" data-flow-active={flowActive || undefined}>

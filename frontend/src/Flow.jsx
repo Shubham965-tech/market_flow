@@ -75,6 +75,7 @@ function FlowTooltip({ entry, id, position, formatPrice, formatPercent }) {
 
 const curveId = (prefix, row) => `${prefix}-${row.id}`;
 const signalRanks = new Set([1, 6, 13]);
+const signalWidth = 76;
 
 const FlowLines = React.memo(function FlowLines({ curves, pathPrefix, reduced }) {
   // Traces, signals and highlights reuse one animated path per stock.
@@ -89,17 +90,27 @@ const FlowLines = React.memo(function FlowLines({ curves, pathPrefix, reduced })
       ))}
     </defs>
     {curves.map(({ row, side, rank }) => {
-      const href = `#${curveId(pathPrefix, row)}`;
+      const id = curveId(pathPrefix, row);
+      const signalId = `${id}-signal`;
+      const href = `#${id}`;
       return <g key={row.id} className={`flow-stock ${side}${rank != null && rank <= 18 ? ' flow-stock--leader' : ''}`} aria-hidden="true">
         <use className="flow-trace" href={href} data-stock-id={row.id} />
         {!reduced && signalRanks.has(rank) && (
-          <g className="flow-signal" style={{
-            '--signal-duration': `${9 + rank * .13}s`,
-            '--signal-delay': `-${rank * .67 + (side === 'down' ? 3.5 : 0)}s`,
-          }}>
-            <use className="flow-signal-trail" href={href} />
-            <use className="flow-signal-core" href={href} />
-          </g>
+          <>
+            <linearGradient id={signalId} className="flow-signal-gradient" gradientUnits="userSpaceOnUse"
+              x1="0" y1="0" x2={signalWidth} y2="0">
+              <stop offset="0" stopOpacity="0" />
+              <stop offset=".3" stopOpacity=".24" />
+              <stop offset=".66" stopOpacity=".92" />
+              <stop offset=".83" stopOpacity=".75" />
+              <stop offset="1" stopOpacity="0" />
+              <animateTransform attributeName="gradientTransform" type="translate"
+                from={`-${signalWidth} 0`} to={`${FLOW_WIDTH} 0`}
+                begin={`-${rank * .67 + (side === 'down' ? 3.5 : 0)}s`}
+                dur={`${9 + rank * .13}s`} repeatCount="indefinite" />
+            </linearGradient>
+            <use className="flow-signal" href={href} stroke={`url(#${signalId})`} />
+          </>
         )}
       </g>;
     })}

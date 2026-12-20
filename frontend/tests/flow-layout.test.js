@@ -70,6 +70,27 @@ test('bullish and bearish curves share an origin and weave only within their own
   assert.strictEqual(nearestFlowCurve([first, duplicate], 126, flowCurveY(first, 126), .1, 505), duplicate);
 });
 
+test('a full network fills the center while its outer edges rise and fall', () => {
+  const rows = Array.from({ length: 500 }, (_, i) => ({
+    id: `stock-${i}`, symbol: `STOCK${i}`, pct: (i % 2 ? 1 : -1) * (500 - i),
+  }));
+  const curves = layoutFlow(rankFlowStocks(rows, 'pct'));
+  const up = curves.filter(curve => curve.side === 'up');
+  const down = curves.filter(curve => curve.side === 'down');
+
+  for (const x of [48, 95, 150, 220, 290, 340, 383]) {
+    const upperCenter = Math.max(...up.map(curve => flowCurveY(curve, x)));
+    const lowerCenter = Math.min(...down.map(curve => flowCurveY(curve, x)));
+    assert.ok(lowerCenter - upperCenter < 5);
+  }
+
+  const outerUp = x => Math.min(...up.map(curve => flowCurveY(curve, x)));
+  const outerDown = x => Math.max(...down.map(curve => flowCurveY(curve, x)));
+  assert.ok(outerUp(150) + 10 < outerUp(180));
+  assert.ok(outerUp(245) + 10 < outerUp(270));
+  assert.ok(outerDown(200) - 10 > outerDown(220));
+});
+
 test('displacement uses signed opening moves and ranks by the rounded score', () => {
   const stock = (symbol, fromOpen, displacement, pct) => ({ id: symbol, symbol, fromOpen, displacement, pct });
   const rows = [

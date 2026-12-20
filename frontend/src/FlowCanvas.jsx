@@ -50,7 +50,7 @@ function draw(ctx, { batches, sectorCurves, highlighted }, seconds, width, heigh
   for (const { side, leader, phase, curves } of batches) {
     const [base, bright, core] = palette[side];
     const opacity = leader ? .83 : .33;
-    ctx.setLineDash(side === 'pending' ? [2, 3] : []);
+    ctx.setLineDash(side === 'pending' ? [2, 3] : phase === 1 && !leader ? [1.5, 3.5] : []);
     ctx.beginPath();
     for (const curve of curves) trace(ctx, curve, seconds, width, height);
     ctx.lineWidth = leader ? 1.05 : phase != null ? .92 : .66;

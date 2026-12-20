@@ -187,10 +187,12 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
           </defs>
           <rect width={FLOW_WIDTH} height={FLOW_HEIGHT} fill="url(#flow-dots)" />
           <path className="flow-grid" d="M98 24 V576 M196 24 V576 M294 24 V576 M6 100 H390 M6 200 H390 M6 400 H390 M6 500 H390" />
+          <line className="flow-axis-glow" x1={FLOW_ORIGIN_X} x2={FLOW_WEAVE_END} y1={FLOW_ORIGIN_Y} y2={FLOW_ORIGIN_Y} />
           <line className="flow-axis" x1={FLOW_ORIGIN_X} x2={FLOW_WIDTH} y1={FLOW_ORIGIN_Y} y2={FLOW_ORIGIN_Y} />
           <g className="flow-rails" aria-hidden="true">
             {rails.filter(({ first, last }) => first && last && first.y !== last.y).map(({ side, first, last }) => {
-              const rail = `M${FLOW_WEAVE_END + 5} ${first.y} H${FLOW_WEAVE_END} V${last.y} H${FLOW_WEAVE_END + 5}`;
+              const end = side === 'up' ? first.y : last.y;
+              const rail = `M${FLOW_WEAVE_END + 5} ${end} H${FLOW_WEAVE_END} V${FLOW_ORIGIN_Y}`;
               return <g className={`flow-rail ${side}`} key={side}>
                 <path className="flow-rail-halo" d={rail} />
                 <path d={rail} />

@@ -52,6 +52,7 @@ export function rankFlowStocks(rows, sort) {
 
 const limit = (value, low, high) => Math.max(low, Math.min(high, value));
 const format = value => value.toFixed(2);
+const smoothStep = value => value * value * (3 - 2 * value);
 
 function weaveCurve(id, y, first, last, quiet, phaseShift = 0) {
   let seed = 0;
@@ -63,15 +64,23 @@ function weaveCurve(id, y, first, last, quiet, phaseShift = 0) {
   const phase = random() * 2 * Math.PI;
   const turns = 1.5 + random() * 2.2;
   const offset = random() * 2 * Math.PI;
+  const launch = .03 + random() * .5;
+  const travel = Math.min(.26 + random() * .38, .96 - launch);
+  const sidePhase = y < FLOW_ORIGIN_Y ? .4 : 2.4;
   const points = Array.from({ length: steps }, (_, index) => {
     const progress = index / steps;
-    const spread = Math.sin(progress * Math.PI / 2);
+    const rise = smoothStep(limit((progress - launch) / travel, 0, 1));
+    const spread = .16 * progress + .64 * rise + .2 * progress ** 2;
     const bend = Math.sin(phase + progress * turns * 2 * Math.PI + phaseShift) * .62
       + Math.sin(offset + progress * 39 - phaseShift * .5) * .23 + (random() - .5) * .29;
     const edge = bend < 0 ? first : last;
     const strength = Math.abs(bend) * (quiet ? .35 : .95) * (1 - progress) ** .62;
     const target = y + (edge - y) * strength;
-    return Number(format(FLOW_ORIGIN_Y + (target - FLOW_ORIGIN_Y) * spread));
+    // Uneven rises and a rippled edge keep the silhouette from becoming a clean arc.
+    const ripple = quiet ? 0 : Math.sin(progress * Math.PI)
+      * (.15 * Math.sin(progress * 22 + sidePhase) + .055 * Math.sin(progress * 43 - sidePhase));
+    const point = FLOW_ORIGIN_Y + (target - FLOW_ORIGIN_Y) * spread * (1 + ripple);
+    return Number(format(limit(point, 10, FLOW_HEIGHT - 10)));
   });
   points.push(y);
 
@@ -90,11 +99,11 @@ function weaveCurve(id, y, first, last, quiet, phaseShift = 0) {
 
 export function layoutFlow({ up, down, pending }, cache = new Map()) {
   const total = up.length + down.length + pending.length;
-  const pendingHalf = pending.length ? limit(260 * pending.length / total, 18, 144) : 12;
+  const pendingHalf = limit((up.length || down.length ? 45 : 144) * pending.length / (total || 1), 4, 144);
   const bands = [
-    { entries: up, first: 45, last: FLOW_ORIGIN_Y - pendingHalf - 9 },
+    { entries: up, first: 25, last: FLOW_ORIGIN_Y },
     { entries: pending, first: FLOW_ORIGIN_Y - pendingHalf, last: FLOW_ORIGIN_Y + pendingHalf },
-    { entries: [...down].reverse(), first: FLOW_ORIGIN_Y + pendingHalf + 9, last: 555 },
+    { entries: [...down].reverse(), first: FLOW_ORIGIN_Y, last: FLOW_HEIGHT - 25 },
   ];
   const spacing = band => (band.last - band.first) / band.entries.length;
   const curves = bands.flatMap(band => band.entries.map((entry, index) => {

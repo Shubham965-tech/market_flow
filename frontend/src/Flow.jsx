@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FlowCanvas } from './FlowCanvas.jsx';
-import { FLOW_HEIGHT, FLOW_ORIGIN_X, FLOW_ORIGIN_Y, FLOW_WIDTH, flowCurveY, flowRankLabel, formatDisplacement, layoutFlow, nearestFlowCurve } from './flow-layout.js';
+import { FLOW_HEIGHT, FLOW_ORIGIN_X, FLOW_ORIGIN_Y, FLOW_WEAVE_END, FLOW_WIDTH, flowCurveY, flowRankLabel, formatDisplacement, layoutFlow, nearestFlowCurve } from './flow-layout.js';
 
 function FlowTooltip({ entry, id, position, formatPrice, formatPercent }) {
   const { row, side } = entry;
@@ -97,6 +97,10 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
   const fromGrid = gridHover ? inspectable.find(curve => curve.row.id === gridHover.id) : null;
   const highlighted = activeSector && !sectorPinned ? null : fromGrid ?? active;
   const pending = groups.pending.length;
+  const rails = [
+    { side: 'up', first: curves[0], last: groups.up.length ? curves[groups.up.length - 1] : null },
+    { side: 'down', first: curves[curves.length - groups.down.length], last: curves.at(-1) },
+  ];
 
   const highlight = (entry, x, y, follow) => {
     if (entry ? entry.row.id === activeId && follow === position.follow : activeId == null) return;
@@ -146,7 +150,7 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
   };
 
   return (
-    <div className="flow">
+    <div className="flow" data-flow-focused={Boolean(highlighted || activeSector) || undefined}>
       <div className="flow-counts">
         <span className="up"><i /> Bullish <b>{groups.up.length}</b></span>
         <span className="down"><i /> Bearish <b>{groups.down.length}</b></span>
@@ -178,15 +182,23 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
           onBlur={() => onHighlight(null)} onKeyDown={navigate}>
           <defs>
             <pattern id="flow-dots" width="14" height="16" patternUnits="userSpaceOnUse">
-              <circle cx="1" cy="1" r=".65" fill="#786578" opacity=".27" />
+              <circle cx="1" cy="1" r=".65" fill="#8456ab" opacity=".2" />
             </pattern>
           </defs>
           <rect width={FLOW_WIDTH} height={FLOW_HEIGHT} fill="url(#flow-dots)" />
-          <path d="M98 24 V576 M196 24 V576 M294 24 V576" stroke="#85718d" strokeWidth=".7"
-            vectorEffect="non-scaling-stroke" fill="none" strokeDasharray="2 3" opacity=".55" />
+          <path className="flow-grid" d="M98 24 V576 M196 24 V576 M294 24 V576 M6 100 H390 M6 200 H390 M6 400 H390 M6 500 H390" />
           <line className="flow-axis" x1={FLOW_ORIGIN_X} x2={FLOW_WIDTH} y1={FLOW_ORIGIN_Y} y2={FLOW_ORIGIN_Y} />
+          <g className="flow-rails" aria-hidden="true">
+            {rails.filter(({ first, last }) => first && last && first.y !== last.y).map(({ side, first, last }) => {
+              const rail = `M${FLOW_WEAVE_END + 5} ${first.y} H${FLOW_WEAVE_END} V${last.y} H${FLOW_WEAVE_END + 5}`;
+              return <g className={`flow-rail ${side}`} key={side}>
+                <path className="flow-rail-halo" d={rail} />
+                <path d={rail} />
+              </g>;
+            })}
+          </g>
           {curves.length > 0 && <g className="flow-origin" aria-hidden="true">
-            <ellipse cx={FLOW_ORIGIN_X} cy={FLOW_ORIGIN_Y} rx="5" ry="3" />
+            <ellipse cx={FLOW_ORIGIN_X} cy={FLOW_ORIGIN_Y} rx="9" ry="5" />
             <line x1={FLOW_ORIGIN_X} x2={FLOW_ORIGIN_X} y1={FLOW_ORIGIN_Y} y2={FLOW_ORIGIN_Y} />
           </g>}
         </svg>

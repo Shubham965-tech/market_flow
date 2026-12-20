@@ -2,9 +2,9 @@ import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { FLOW_END_X, FLOW_HEIGHT, FLOW_ORIGIN_X, FLOW_ORIGIN_Y, FLOW_SIGNAL_PHASES, FLOW_WEAVE_END, FLOW_WIDTH, flowSignalPhases, flowSway } from './flow-layout.js';
 
 const palette = {
-  up: ['227,75,151', '255,155,210'],
-  down: ['163,129,225', '217,186,255'],
-  pending: ['123,124,134', '226,223,236'],
+  up: ['238,39,148', '255,107,190', '255,212,239'],
+  down: ['151,87,255', '195,142,255', '234,219,255'],
+  pending: ['123,124,134', '199,195,211', '226,223,236'],
 };
 const color = (rgb, alpha = 1) => `rgba(${rgb},${alpha})`;
 const signalWidth = 76;
@@ -29,30 +29,46 @@ function trace(ctx, curve, seconds, width, height) {
   ctx.lineTo(FLOW_END_X * scaleX, curve.y * scaleY);
 }
 
+function drawGlow(glow, batches, seconds) {
+  const { width, height } = glow.canvas;
+  glow.clearRect(0, 0, width, height);
+  for (const side of ['up', 'down']) {
+    glow.beginPath();
+    for (const batch of batches) {
+      if (!batch.leader || batch.side !== side) continue;
+      for (const curve of batch.curves) trace(glow, curve, seconds, width, height);
+    }
+    glow.strokeStyle = color(palette[side][0], .34);
+    glow.lineWidth = 1.65;
+    glow.stroke();
+  }
+}
+
 function draw(ctx, { batches, sectorCurves, highlighted }, seconds, width, height) {
   ctx.clearRect(0, 0, width, height);
   ctx.globalAlpha = sectorCurves.length || highlighted ? .35 : 1;
   for (const { side, leader, phase, curves } of batches) {
-    const [base, bright] = palette[side];
-    const opacity = leader ? .74 : .29;
+    const [base, bright, core] = palette[side];
+    const opacity = leader ? .83 : .33;
     ctx.setLineDash(side === 'pending' ? [2, 3] : []);
-    ctx.lineWidth = leader || phase != null ? .92 : .62;
+    ctx.beginPath();
+    for (const curve of curves) trace(ctx, curve, seconds, width, height);
+    ctx.lineWidth = leader ? 1.05 : phase != null ? .92 : .66;
     if (phase == null) {
-      ctx.strokeStyle = color(base, leader ? opacity : .36);
+      ctx.strokeStyle = color(leader ? bright : base, leader ? opacity : .37);
     } else {
       const duration = 10 + (phase % 3) * .6;
       const progress = (seconds / duration + phase / FLOW_SIGNAL_PHASES) % 1;
       const start = ((FLOW_WIDTH + signalWidth) * progress - signalWidth) * width / FLOW_WIDTH;
       const gradient = ctx.createLinearGradient(start, 0, start + signalWidth * width / FLOW_WIDTH, 0);
-      gradient.addColorStop(0, color(base, opacity));
-      gradient.addColorStop(.3, color(base, opacity + .09));
-      gradient.addColorStop(.66, color(bright, .96));
+      const resting = leader ? bright : base;
+      gradient.addColorStop(0, color(resting, opacity));
+      gradient.addColorStop(.3, color(resting, opacity + .09));
+      gradient.addColorStop(.66, color(leader ? core : bright, .96));
       gradient.addColorStop(.83, color(bright, .81));
-      gradient.addColorStop(1, color(base, opacity));
+      gradient.addColorStop(1, color(resting, opacity));
       ctx.strokeStyle = gradient;
     }
-    ctx.beginPath();
-    for (const curve of curves) trace(ctx, curve, seconds, width, height);
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
@@ -65,14 +81,14 @@ function draw(ctx, { batches, sectorCurves, highlighted }, seconds, width, heigh
     ctx.stroke();
   }
   if (highlighted) {
-    const [base, bright] = palette[highlighted.side];
+    const [base, , core] = palette[highlighted.side];
     ctx.setLineDash([]);
     ctx.beginPath();
     trace(ctx, highlighted, seconds, width, height);
     ctx.strokeStyle = color(base, .4);
     ctx.lineWidth = 6;
     ctx.stroke();
-    ctx.strokeStyle = color(bright);
+    ctx.strokeStyle = color(core);
     ctx.lineWidth = 2.4;
     ctx.stroke();
     ctx.beginPath();
@@ -88,6 +104,7 @@ function draw(ctx, { batches, sectorCurves, highlighted }, seconds, width, heigh
 
 export const FlowCanvas = React.memo(function FlowCanvas({ curves, sectorCurves, highlighted, still, rendered }) {
   const canvas = useRef(null);
+  const glowCanvas = useRef(null);
   const current = useRef(null);
   const requestDraw = useRef(null);
   const batches = useMemo(() => {
@@ -113,8 +130,9 @@ export const FlowCanvas = React.memo(function FlowCanvas({ curves, sectorCurves,
     const element = canvas.current;
     const ctx = element.getContext('2d');
     if (!ctx) return;
+    const glow = glowCanvas.current.getContext('2d');
     const start = performance.now();
-    let frame = 0, lastDraw = -Infinity;
+    let frame = 0, lastDraw = -Infinity, lastGlow = -Infinity;
     let dirty = true, visible = true;
     let width = 0, height = 0;
     const schedule = () => {
@@ -125,6 +143,11 @@ export const FlowCanvas = React.memo(function FlowCanvas({ curves, sectorCurves,
       // Quote cards can repaint independently of the decorative animation.
       if (still ? dirty : now - lastDraw >= frameInterval) {
         const seconds = still ? null : (now - start) / 1000;
+        // Refresh the broad halo less often than the crisp traces.
+        if (glow && (still || now - lastGlow >= 125)) {
+          drawGlow(glow, current.current.batches, seconds);
+          lastGlow = now;
+        }
         draw(ctx, current.current, seconds, width, height);
         rendered.current = { curves: current.current.curves, seconds };
         lastDraw = now;
@@ -143,6 +166,11 @@ export const FlowCanvas = React.memo(function FlowCanvas({ curves, sectorCurves,
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
       element.width = Math.round(width * ratio);
       element.height = Math.round(height * ratio);
+      if (glow) {
+        glow.canvas.width = Math.max(1, Math.round(width / 4));
+        glow.canvas.height = Math.max(1, Math.round(height / 4));
+        lastGlow = -Infinity;
+      }
       if (width && height) ctx.setTransform(element.width / width, 0, 0, element.height / height, 0, 0);
       invalidate();
     };
@@ -167,5 +195,8 @@ export const FlowCanvas = React.memo(function FlowCanvas({ curves, sectorCurves,
     };
   }, [still, rendered]);
 
-  return <canvas ref={canvas} className="flow-canvas" aria-hidden="true" />;
+  return <>
+    <canvas ref={glowCanvas} className="flow-glow" aria-hidden="true" />
+    <canvas ref={canvas} className="flow-canvas" aria-hidden="true" />
+  </>;
 });

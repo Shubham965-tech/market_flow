@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { summarizeSectors, observedPoints, smoothPath, nearestPointIndex } from './chart-utils.js';
@@ -254,6 +254,18 @@ function App() {
     setActiveFlowId(null);
     setSelected(row);
   }, []);
+  const workspaceRef = useRef(null);
+  const flowLegendRef = useRef(null);
+  useLayoutEffect(() => {
+    const workspace = workspaceRef.current;
+    const legend = flowLegendRef.current;
+    // Start the stock grids level with the chart below its legend.
+    const align = () => workspace.style.setProperty('--flow-legend-height', `${legend.getBoundingClientRect().height}px`);
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(legend, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, []);
   const streamRef=useRef(null);
   const rowsRef=useRef([]);
   const [transport,setTransport]=useState('connecting');
@@ -345,7 +357,7 @@ function App() {
         <div className="notice" title={response?.error || err || response?.stream?.stage}>{status==='closed'?'Market closed · waiting for last session':err||response?.error?(response?.error?.startsWith('Nifty 500 setup failed')?'Nifty 500 setup unavailable · see backend status':'Market data unavailable'):'Connecting to market data…'}</div>
       )}
 
-      <div className="workspace">
+      <div className="workspace" ref={workspaceRef}>
         <aside className="sectors" aria-label="Sector momentum">
           <div className="section-title">SECTOR MOMENTUM <small title="Average daily percent change of quoted constituents">AVG %</small></div>
           {sortedSectors.length ? sortedSectors.map(s => (
@@ -366,7 +378,7 @@ function App() {
           )) : <small className="sector-note">Sector data unavailable</small>}
         </aside>
 
-        <Flow groups={groups} reduced={reduced} activeId={activeFlowId} gridHover={gridHover} activeSector={activeSector} sectorPinned={sectorPinned}
+        <Flow groups={groups} reduced={reduced} legendRef={flowLegendRef} activeId={activeFlowId} gridHover={gridHover} activeSector={activeSector} sectorPinned={sectorPinned}
           onHighlight={setActiveFlowId} onSelect={openFromFlow} formatPrice={money} formatPercent={percent} />
 
         <div className="groups" data-flow-active={flowActive || undefined}>

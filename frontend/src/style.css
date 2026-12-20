@@ -290,3 +290,6 @@
 .groups[data-flow-active] .stock:not([data-flow-highlighted]){opacity:.44}
 .groups .stock[data-flow-highlighted]{border-color:rgb(var(--rgb));box-shadow:0 0 14px rgba(var(--rgb),.35)}
 .groups .stock-grid{grid-template-rows:minmax(0,1.45fr) repeat(5,minmax(0,1fr))}
+@media(min-width:611px){
+  .groups{padding-top:var(--flow-legend-height,0px)}
+}

@@ -74,7 +74,7 @@ function FlowTooltip({ entry, id, position, formatPrice, formatPercent }) {
   );
 }
 
-export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHover, activeSector, sectorPinned, onHighlight, onSelect, formatPrice, formatPercent }) {
+export const Flow = React.memo(function Flow({ groups, reduced, legendRef, activeId, gridHover, activeSector, sectorPinned, onHighlight, onSelect, formatPrice, formatPercent }) {
   const svg = useRef(null);
   const lastInspected = useRef(null);
   const rendered = useRef(null);
@@ -151,7 +151,7 @@ export const Flow = React.memo(function Flow({ groups, reduced, activeId, gridHo
 
   return (
     <div className="flow" data-flow-focused={Boolean(highlighted || activeSector) || undefined}>
-      <div className="flow-counts">
+      <div className="flow-counts" ref={legendRef}>
         <span className="up"><i /> Bullish <b>{groups.up.length}</b></span>
         <span className="down"><i /> Bearish <b>{groups.down.length}</b></span>
         {pending > 0 && <span><i /> Awaiting quote <b>{pending}</b></span>}

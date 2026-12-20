@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FLOW_HEIGHT, FLOW_ORIGIN_X, FLOW_ORIGIN_Y, FLOW_WIDTH, flowCurveY, flowRankLabel, formatDisplacement, layoutFlow, nearestFlowCurve } from './flow-layout.js';
+import { FLOW_HEIGHT, FLOW_ORIGIN_X, FLOW_ORIGIN_Y, FLOW_SIGNAL_PHASES, FLOW_WIDTH, flowCurveY, flowRankLabel, flowSignalPhases, formatDisplacement, layoutFlow, nearestFlowCurve } from './flow-layout.js';
 
 function FlowTooltip({ entry, id, position, formatPrice, formatPercent }) {
   const { row, side } = entry;
@@ -74,11 +74,22 @@ function FlowTooltip({ entry, id, position, formatPrice, formatPercent }) {
 }
 
 const curveId = (prefix, row) => `${prefix}-${row.id}`;
-const signalRanks = new Set([1, 6, 13]);
 const signalWidth = 76;
 
 const FlowLines = React.memo(function FlowLines({ curves, pathPrefix, reduced }) {
-  // Traces, signals and highlights reuse one animated path per stock.
+  const phases = reduced ? new Map() : flowSignalPhases(curves);
+  const strokeByStock = new Map();
+  const gradients = new Map();
+  for (const { row, side, rank } of curves) {
+    const phase = phases.get(row.id);
+    if (phase == null) continue;
+    const leader = rank != null && rank <= 18;
+    const id = `${pathPrefix}-signal-${side}-${phase}-${Number(leader)}`;
+    strokeByStock.set(row.id, `url(#${id})`);
+    gradients.set(id, { side, phase, leader });
+  }
+
+  // Share a gradient by phase and keep a single moving stroke for each stock.
   return <>
     <defs>
       {curves.map(({ row, path, sway, duration, offset }) => (
@@ -88,30 +99,28 @@ const FlowLines = React.memo(function FlowLines({ curves, pathPrefix, reduced })
             keyTimes="0;0.5;1" keySplines="0.333333 0 0.666667 1;0.333333 0 0.666667 1" />}
         </path>
       ))}
+      {[...gradients].map(([id, { side, phase, leader }]) => {
+        const baseOpacity = leader ? .74 : .29;
+        const duration = 10 + (phase % 3) * .6;
+        return <linearGradient id={id} key={id} className={`flow-signal-gradient ${side}`} gradientUnits="userSpaceOnUse"
+          x1="0" y1="0" x2={signalWidth} y2="0">
+          <stop offset="0" stopOpacity={baseOpacity} />
+          <stop offset=".3" stopOpacity={baseOpacity + .09} />
+          <stop offset=".66" className="flow-signal-peak" stopOpacity=".96" />
+          <stop offset=".83" className="flow-signal-peak" stopOpacity=".81" />
+          <stop offset="1" stopOpacity={baseOpacity} />
+          <animateTransform attributeName="gradientTransform" type="translate"
+            from={`-${signalWidth} 0`} to={`${FLOW_WIDTH} 0`}
+            begin={`-${duration * phase / FLOW_SIGNAL_PHASES}s`}
+            dur={`${duration}s`} repeatCount="indefinite" />
+        </linearGradient>;
+      })}
     </defs>
     {curves.map(({ row, side, rank }) => {
-      const id = curveId(pathPrefix, row);
-      const signalId = `${id}-signal`;
-      const href = `#${id}`;
+      const stroke = strokeByStock.get(row.id);
       return <g key={row.id} className={`flow-stock ${side}${rank != null && rank <= 18 ? ' flow-stock--leader' : ''}`} aria-hidden="true">
-        <use className="flow-trace" href={href} data-stock-id={row.id} />
-        {!reduced && signalRanks.has(rank) && (
-          <>
-            <linearGradient id={signalId} className="flow-signal-gradient" gradientUnits="userSpaceOnUse"
-              x1="0" y1="0" x2={signalWidth} y2="0">
-              <stop offset="0" stopOpacity="0" />
-              <stop offset=".3" stopOpacity=".24" />
-              <stop offset=".66" stopOpacity=".92" />
-              <stop offset=".83" stopOpacity=".75" />
-              <stop offset="1" stopOpacity="0" />
-              <animateTransform attributeName="gradientTransform" type="translate"
-                from={`-${signalWidth} 0`} to={`${FLOW_WIDTH} 0`}
-                begin={`-${rank * .67 + (side === 'down' ? 3.5 : 0)}s`}
-                dur={`${9 + rank * .13}s`} repeatCount="indefinite" />
-            </linearGradient>
-            <use className="flow-signal" href={href} stroke={`url(#${signalId})`} />
-          </>
-        )}
+        <use className={stroke ? 'flow-trace flow-signal' : 'flow-trace'} href={`#${curveId(pathPrefix, row)}`}
+          style={stroke ? { stroke } : undefined} data-stock-id={row.id} />
       </g>;
     })}
   </>;

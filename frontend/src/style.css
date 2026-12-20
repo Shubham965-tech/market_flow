@@ -251,10 +251,11 @@
 .flow-stock .flow-trace{opacity:.36;stroke-width:.62;vector-effect:non-scaling-stroke}
 .flow-stock--leader .flow-trace{opacity:.74;stroke-width:.92}
 .flow-stock.pending .flow-trace{stroke-dasharray:2 3}
-.flow-signal{fill:none;stroke-width:1.65;pointer-events:none}
-.flow-signal-gradient stop{stop-color:var(--flow-highlight)}
+.flow-stock .flow-signal{stroke-width:.92;opacity:1}
+.flow-signal-gradient stop{stop-color:var(--flow-color)}
+.flow-signal-gradient .flow-signal-peak{stop-color:var(--flow-highlight)}
 .flow[data-flow-active] .flow-stock .flow-trace{opacity:.18}
-.flow[data-flow-active] .flow-signal{opacity:.2}
+.flow[data-flow-active] .flow-stock .flow-signal{opacity:.35}
 .flow-sector use{fill:none;stroke:var(--flow-highlight);stroke-width:1.2;opacity:.82;vector-effect:non-scaling-stroke;pointer-events:none}
 .flow-sector .pending{stroke-dasharray:2 3}
 .sectors .section-title small{display:inline}
@@ -281,4 +282,3 @@
 .groups[data-flow-active] .stock:not([data-flow-highlighted]){opacity:.44}
 .groups .stock[data-flow-highlighted]{border-color:rgb(var(--rgb));box-shadow:0 0 14px rgba(var(--rgb),.35)}
 .groups .stock-grid{grid-template-rows:minmax(0,1.45fr) repeat(5,minmax(0,1fr))}
-@media(prefers-reduced-motion:reduce){.flow-signal{display:none}}

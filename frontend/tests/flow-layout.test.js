@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FLOW_ORIGIN_X, FLOW_ORIGIN_Y, flowCurveY, flowRankLabel, layoutFlow, nearestFlowCurve, rankFlowStocks } from '../src/flow-layout.js';
+import { FLOW_ORIGIN_X, FLOW_ORIGIN_Y, FLOW_SIGNAL_PHASES, flowCurveY, flowRankLabel, flowSignalPhases, layoutFlow, nearestFlowCurve, rankFlowStocks } from '../src/flow-layout.js';
+
+test('signals cover 70% of displayed stocks and keep their phases when rankings change', () => {
+  const curves = Array.from({ length: 500 }, (_, id) => ({ row: { id } }));
+  const phases = flowSignalPhases(curves);
+  assert.equal(phases.size, 350);
+  assert.equal(new Set(phases.values()).size, FLOW_SIGNAL_PHASES);
+  assert.deepEqual(flowSignalPhases([...curves].reverse()), phases);
+  assert.equal(flowSignalPhases(curves.slice(0, 37)).size, 26);
+  assert.equal(flowSignalPhases([]).size, 0);
+});
 
 test('the full network ranks both directions and omits unchanged stocks and retains unquoted and missing-metric stocks', () => {
   const stocks = Array.from({ length: 500 }, (_, index) => ({

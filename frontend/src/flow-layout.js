@@ -17,6 +17,15 @@ export function flowRankLabel({ side, rank }) {
   return rank == null ? `${sideName[side]} · Unranked` : `${sideName[side]} #${rank}`;
 }
 
+export const FLOW_SIGNAL_PHASES = 12;
+
+export function flowSignalPhases(curves) {
+  // Space signals across the stock IDs so a ranking change preserves their timing.
+  const ids = curves.map(({ row }) => row.id).sort();
+  const selected = ids.filter((_, index) => Math.round((index + 1) * .7) > Math.round(index * .7));
+  return new Map(selected.map((id, index) => [id, index % FLOW_SIGNAL_PHASES]));
+}
+
 export function rankFlowStocks(rows, sort) {
   const bySide = { up: [], down: [], pending: [] };
   for (const row of rows) {

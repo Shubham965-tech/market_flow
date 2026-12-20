@@ -62,7 +62,7 @@ test('bullish and bearish curves share an origin and weave only within their own
   }
   const repeated = layoutFlow(groups, cache);
   for (const [i, curve] of curves.entries()) {
-    assert.equal(curve.path, repeated[i].path);
+    assert.equal(curve.segments, repeated[i].segments);
     if (i) assert.ok(curve.y > curves[i - 1].y);
   }
   const first = curves[0];

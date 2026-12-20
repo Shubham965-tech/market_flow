@@ -27,7 +27,15 @@ export function connectStream(api,path,onData,onState){
       onState('disconnected',`${failure||'Browser WebSocket disconnected'} (code ${e.code}${e.reason?': '+e.reason:''}); reconnecting…`);
       timer=setTimeout(connect,delay);delay=Math.min(10000,delay*2);
     };
-    watchdog=setInterval(()=>{if(active()&&Date.now()-lastMessage>15000){failure='No backend stream messages for 15 seconds';socket.close(4000);}},5000);
+    watchdog=setInterval(()=>{
+      if(!active())return;
+      const connecting=socket.readyState===WebSocket.CONNECTING;
+      // A sleeping host can take longer to accept the initial handshake than to send a heartbeat.
+      const timeout=connecting?60000:15000;
+      if(Date.now()-lastMessage<timeout)return;
+      failure=connecting?'Backend connection timed out after 60 seconds':'No backend stream messages for 15 seconds';
+      socket.close(4000);
+    },5000);
   }
   connect();
   return {close(){closed=true;clearTimeout(timer);clearInterval(watchdog);if(ws){ws.onclose=null;ws.close();}},refresh(){if(ws?.readyState===WebSocket.OPEN)ws.send('refresh');},send(message){if(ws?.readyState===WebSocket.OPEN)ws.send(message);}};

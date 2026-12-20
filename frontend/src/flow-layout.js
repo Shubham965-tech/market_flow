@@ -6,10 +6,10 @@ export const FLOW_ORIGIN_X = 6;
 export const FLOW_ORIGIN_Y = FLOW_HEIGHT / 2;
 export const formatDisplacement = value => Number.isFinite(value) ? `${value > 0 ? '+' : ''}${value.toFixed(2)}×` : '—';
 
-const weaveEnd = 374;
-const endX = 390;
+export const FLOW_WEAVE_END = 374;
+export const FLOW_END_X = 390;
 const steps = 16;
-const stepWidth = (weaveEnd - FLOW_ORIGIN_X) / steps;
+const stepWidth = (FLOW_WEAVE_END - FLOW_ORIGIN_X) / steps;
 const sideName = { up: 'Bullish', down: 'Bearish', pending: 'Awaiting quote' };
 
 export function flowRankLabel({ side, rank }) {
@@ -77,18 +77,15 @@ function weaveCurve(id, y, first, last, quiet, phaseShift = 0) {
 
   // Uniform x control points let drawing and pointer selection use the same cubics.
   const segments = [];
-  let path = `M ${FLOW_ORIGIN_X} ${FLOW_ORIGIN_Y}`;
   for (let index = 0; index < steps; index++) {
     const a = points[index], b = points[index + 1];
     const before = points[index - 1] ?? a, after = points[index + 2] ?? b;
     const lo = Math.min(a, b), hi = Math.max(a, b);
     const c = Number(format(limit(a + (b - before) / 6, lo, hi)));
     const d = Number(format(limit(b - (after - a) / 6, lo, hi)));
-    const x = FLOW_ORIGIN_X + index * stepWidth;
     segments.push({ a, b, c, d });
-    path += ` C ${format(x + stepWidth / 3)} ${c}, ${format(x + 2 * stepWidth / 3)} ${d}, ${format(x + stepWidth)} ${format(b)}`;
   }
-  return { segments, path: `${path} H ${endX}`, phase };
+  return { segments, phase };
 }
 
 export function layoutFlow({ up, down, pending }, cache = new Map()) {
@@ -129,25 +126,28 @@ function interpolationAt(x) {
   return { index, a: u ** 3, b: t ** 3, c: 3 * u ** 2 * t, d: 3 * u * t ** 2 };
 }
 
+export function flowSway(curve, seconds) {
+  if (seconds == null) return 0;
+  const cycle = (seconds + curve.offset) % curve.duration / curve.duration;
+  const progress = 1 - Math.abs(2 * cycle - 1);
+  return progress * progress * (3 - 2 * progress);
+}
+
 function ordinate(curve, at, seconds) {
   if (!at) return curve.y;
   const evaluate = ({ a, b, c, d }) => a * at.a + b * at.b + c * at.c + d * at.d;
   const rest = evaluate(curve.segments[at.index]);
   if (seconds == null) return rest;
-  const cycle = (seconds + curve.offset) % curve.duration / curve.duration;
-  const progress = 1 - Math.abs(2 * cycle - 1);
-  // Matches the SVG key spline with linear x and eased y.
-  const eased = progress * progress * (3 - 2 * progress);
-  return rest + (evaluate(curve.sway.segments[at.index]) - rest) * eased;
+  return rest + (evaluate(curve.sway.segments[at.index]) - rest) * flowSway(curve, seconds);
 }
 
 export function flowCurveY(curve, x, seconds) {
-  return ordinate(curve, x < weaveEnd ? interpolationAt(Math.max(FLOW_ORIGIN_X, x)) : null, seconds);
+  return ordinate(curve, x < FLOW_WEAVE_END ? interpolationAt(Math.max(FLOW_ORIGIN_X, x)) : null, seconds);
 }
 
 export function nearestFlowCurve(curves, x, y, tolerance, preferredId, seconds) {
-  if (x <= FLOW_ORIGIN_X || x > endX) return null;
-  const at = x < weaveEnd ? interpolationAt(x) : null;
+  if (x <= FLOW_ORIGIN_X || x > FLOW_END_X) return null;
+  const at = x < FLOW_WEAVE_END ? interpolationAt(x) : null;
   let closest = null, distance = tolerance;
   for (const curve of curves) {
     const gap = Math.abs(ordinate(curve, at, seconds) - y);
